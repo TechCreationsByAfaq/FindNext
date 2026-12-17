@@ -9,3 +9,6 @@ google-services.json
 build/
 *.pem
 *.p12
+.kotlin/
+hs_err_pid*.log
+*.hprof

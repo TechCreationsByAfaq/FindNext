@@ -1,19 +1,25 @@
-> **Partial recovery** — This repository does not build as-is. See [recovery notes](RECOVERY.md) for the source history and missing files. The APK is kept offline and the embedded Google API key has been redacted. The original README follows.
+# FindNext Android reconstruction
 
-# FindNext
+The rebuild branch contains a reconstructed Android Studio project. The main branch preserves the original recovery snapshot. Only app/src/main is compiled. Kotlin, Java, AllClasses, Snapshots and resources at the repository root are historical references.
 
-Native Android app built with Kotlin, Jetpack Compose and Material 3. The Android application ID is `com.neartrack.familygps`, which matches the supplied Firebase configuration. The Kotlin namespace is `com.findnext.app`.
+## Build
 
-## Run locally
+Use JDK 21, Android SDK platform 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK, then run:
 
-Open the extracted `FindNext` folder in Android Studio. Use JDK 17 or newer, install Android SDK Platform 35, sync Gradle and run the `app` configuration. The debug build supports Android 6.0 and newer. On Windows, run `gradlew.bat :app:assembleDebug` to build from the command line. On macOS and Linux, run `./gradlew :app:assembleDebug`.
+    ./gradlew :app:assembleDebug
 
-## Firebase setup
+Use gradlew.bat on Windows. The output is app/build/outputs/apk/debug/app-debug.apk. The debug package com.neartrack.familygps.rebuild can coexist with the installed FindNext app. It uses separate storage and a debug signing key.
 
-1. In the same Firebase project as `app/google-services.json`, enable **Authentication → Sign-in method → Email/Password**. The Family tab supports account creation, sign-in, password reset and sign-out.
-2. Create the default Cloud Firestore database if needed. Add the `findnextMemberships` and `findnextCircles` rules from `firestore.rules`. If the project already has rules, merge the functions and match blocks into the existing rules instead of replacing unrelated rules. Check for broad wildcard grants that could also match these collections. Publish the merged rules.
-3. In **Remote Config → Parameters**, publish a string parameter named `mapbox_token` with a Mapbox public token starting with `pk.`. The app fetches and activates the parameter on startup, reuses the last activated value and falls back to the demo map if no public token is available. Remote Config uses its normal fetch cache, so edits can take time to reach an existing install.
+## What works locally
 
-The app uses Firestore for one family circle per account. Create a circle from the Family tab and share its invite code. A second signed-in account can enter the code to join. Members can view the circle roster. The rules make memberships immutable and restrict roster reads to members. The code is reusable, so share it with intended members only.
+The recovered flow covers the splash, language picker, two onboarding pages, profile and navigation. The language choice affects the selector only. Profile changes and saved addresses stay on the device. The map requests foreground permission on demand and supports approximate location. Without Mapbox, the user can send the displayed coordinates to an external maps app.
 
-The primary Map tab loads Mapbox around the device location after the user grants foreground location permission. It takes one location fix, draws one blue marker, and updates on request via the recenter button. The app accepts approximate location and uses a wider zoom for it. The location fix is held in memory and is used on the primary Map tab only. Live GPS sharing, Street View, nearby places and geofence alerts remain demo features. The on-device profile name and role are uploaded when joining or creating a circle. Profile edits and the language selection remain local to the device.
+## Optional services
+
+For a development Firebase project, register the rebuild package and put its google-services.json in app/. The file is ignored by Git. Enable email and password sign-in. FamilyAccountContent uses Firestore collections findnextMemberships and findnextCircles with a members subcollection. Use a test project with reviewed access rules. The original Firestore rules were not recovered. Do not enable open database access.
+
+Mapbox reads a public token from Firebase Remote Config under mapbox_token. Account creation, family membership, QR scanning and remote map loading require external services and have not been verified against a backend.
+
+## Missing functionality
+
+This is a partial reconstruction. Live sharing, background services, geofence alerts, the phone tracker and all Explore tools from the later APK are not restored. Saved places are local bookmarks. See RECOVERY.md for provenance of the reference files.
