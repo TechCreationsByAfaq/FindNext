@@ -1,0 +1,14 @@
+package com.google.android.gms.internal.p002firebaseauthapi;
+
+/* loaded from: classes.dex */
+final class zzamh {
+    private static final zzamf zza = null;
+
+    static {
+        zza = new zzami();
+    }
+
+    public static zzamf zza() {
+        return zza;
+    }
+}

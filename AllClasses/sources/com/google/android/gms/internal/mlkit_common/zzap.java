@@ -1,0 +1,16 @@
+package com.google.android.gms.internal.mlkit_common;
+
+/* loaded from: classes.dex */
+final class zzap extends zzah {
+    private final zzar zza;
+
+    public zzap(zzar r22, int r32) {
+        super(r22.size(), r32);
+        this.zza = r22;
+    }
+
+    @Override // com.google.android.gms.internal.mlkit_common.zzah
+    public final Object zza(int r22) {
+        return this.zza.get(r22);
+    }
+}

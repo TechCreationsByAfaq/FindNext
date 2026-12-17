@@ -1,0 +1,40 @@
+package com.google.android.gms.internal.auth;
+
+import android.os.Parcel;
+import android.os.Parcelable;
+import u4.c;
+
+/* loaded from: classes.dex */
+public final class zzbx implements Parcelable.Creator {
+    public zzbx() {
+    }
+
+    @Override // android.os.Parcelable.Creator
+    public final Object createFromParcel(Parcel r7) {
+        int r02 = c.A(r7);
+        int r12 = 0;
+        String r22 = null;
+    L4:
+        if (r7.dataPosition() >= r02) goto L12;
+        int r32 = r7.readInt();
+        char r42 = (char) r32;
+        if (r42 != 1) goto L8;
+        r12 = c.u(r32, r7);
+        goto L4
+    L8:
+        if (r42 != 2) goto L9;
+        r22 = c.h(r32, r7);
+        goto L4
+    L9:
+        c.z(r32, r7);
+        goto L4
+    L12:
+        c.n(r02, r7);
+        return new zzbw(r12, r22);
+    }
+
+    @Override // android.os.Parcelable.Creator
+    public final /* synthetic */ Object[] newArray(int r12) {
+        return new zzbw[r12];
+    }
+}

@@ -1,0 +1,20 @@
+package com.google.android.gms.internal.location;
+
+import java.util.concurrent.Executor;
+
+/* loaded from: classes.dex */
+final /* synthetic */ class zzce implements Executor {
+    static final /* synthetic */ zzce zza = null;
+
+    static {
+        zza = new zzce();
+    }
+
+    private /* synthetic */ zzce() {
+    }
+
+    @Override // java.util.concurrent.Executor
+    public final /* synthetic */ void execute(Runnable r12) {
+        r12.run();
+    }
+}

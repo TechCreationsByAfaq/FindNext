@@ -1,0 +1,74 @@
+package com.google.android.gms.internal.p002firebaseauthapi;
+
+import com.google.android.gms.internal.p002firebaseauthapi.zzem;
+import f5.f;
+import java.security.GeneralSecurityException;
+
+/* loaded from: classes.dex */
+public final class zzej extends zzcw {
+    private final zzem zza;
+    private final zzaal zzb;
+    private final zzaaj zzc;
+    private final Integer zzd;
+
+    private zzej(zzem r12, zzaal r22, zzaaj r32, Integer r42) {
+        this.zza = r12;
+        this.zzb = r22;
+        this.zzc = r32;
+        this.zzd = r42;
+    }
+
+    @Override // com.google.android.gms.internal.p002firebaseauthapi.zzcw, com.google.android.gms.internal.p002firebaseauthapi.zzbi
+    public final /* synthetic */ zzcb zza() {
+        return (zzem) zzc();
+    }
+
+    @Override // com.google.android.gms.internal.p002firebaseauthapi.zzbi
+    public final Integer zzb() {
+        return this.zzd;
+    }
+
+    @Override // com.google.android.gms.internal.p002firebaseauthapi.zzcw
+    public final /* synthetic */ zzcy zzc() {
+        return this.zza;
+    }
+
+    @Override // com.google.android.gms.internal.p002firebaseauthapi.zzcw
+    public final zzaaj zzd() {
+        return this.zzc;
+    }
+
+    public final zzaal zze() {
+        return this.zzb;
+    }
+
+    public static zzej zza(zzem.zza r32, zzaal r42, Integer r52) {
+        zzem.zza r02 = zzem.zza.zzc;
+        if (r32 == r02) goto L8;
+        if (r52 != null) goto L8;
+        throw new GeneralSecurityException(f.s("For given Variant ", String.valueOf(r32), " the value of idRequirement must be non-null"));
+    L8:
+        if (r32 != r02) goto L14;
+        if (r52 == null) goto L14;
+        throw new GeneralSecurityException("For given Variant NO_PREFIX the value of idRequirement must be null");
+    L14:
+        if (r42.zza() != 32) goto L29;
+        zzem r33 = zzem.zza(r32);
+        if (r33.zzb() != r02) goto L19;
+        zzaaj r03 = zzpe.zza;
+    L25:
+        return new zzej(r33, r42, r03, r52);
+    L19:
+        if (r33.zzb() != zzem.zza.zzb) goto L22;
+        r03 = zzpe.zza(r52.intValue());
+        goto L25
+    L22:
+        if (r33.zzb() != zzem.zza.zza) goto L27;
+        r03 = zzpe.zzb(r52.intValue());
+        goto L25
+    L27:
+        throw new IllegalStateException("Unknown Variant: ".concat(String.valueOf(r33.zzb())));
+    L29:
+        throw new GeneralSecurityException(f.q(r42.zza(), "ChaCha20Poly1305 key must be constructed with key of length 32 bytes, not "));
+    }
+}
