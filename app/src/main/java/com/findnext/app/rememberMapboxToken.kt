@@ -181,6 +181,8 @@ internal fun UserLocationMap(token: String?, modifier: Modifier = Modifier) {
     }
 }
 
+internal suspend fun preciseFix(context: Context) = currentLocation(context, Accuracy.Precise)
+
 private suspend fun currentLocation(context: Context, accuracy: Accuracy): Location? {
     val manager = context.getSystemService(LocationManager::class.java)
     val providers = buildList {

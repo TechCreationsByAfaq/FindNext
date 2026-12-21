@@ -131,14 +131,17 @@ import com.google.firebase.firestore.FirebaseFirestore
                             Title("Family circles")
                             Caption("This build needs Firebase setup before you can sign in or join a circle.")
                         }
-                        Tab.Places -> SavedPlaces()
+                        Tab.Places -> {
+                            PlaceAlerts()
+                            SavedPlaces()
+                        }
                         Tab.Explore -> CardBox(Modifier.fillMaxWidth()) {
                             Portrait(profile)
                             Title(profile.name)
                             Caption(profile.role)
                             Primary("Edit profile", action = edit)
                             TextButton(language) { Text("Change language") }
-                            Caption("Your saved places stay on this phone. This build does not share live location.")
+                            Caption("Place alerts and saved addresses stay on this phone. This build does not share live location.")
                         }
                     }
                 }

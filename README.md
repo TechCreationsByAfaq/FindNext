@@ -14,6 +14,16 @@ Use gradlew.bat on Windows. The output is app/build/outputs/apk/debug/app-debug.
 
 The recovered flow covers the splash, language picker, two onboarding pages, profile and navigation. The language choice affects the selector only. Profile changes and saved addresses stay on the device. The map requests foreground permission on demand and supports approximate location. Without Mapbox, the user can send the displayed coordinates to an external maps app.
 
+## Place alerts
+
+Open Places, select Add area and enter a name and latitude, longitude or use the current position. Choose a radius from 150 to 1,000 metres. Check the pin in your maps app before selecting Set up alerts. The address bookmarks lower on the screen are independent of these areas.
+
+Each area starts disabled. Enabling alerts requires Google Play services, precise location, background access and notifications. On Android 11 and later, choose Allow all the time in the app location settings, return to FindNext and confirm Turn on alerts. No test notification is generated on registration. Notifications can be delayed or missed if location services are unavailable.
+
+Android monitors the boundaries for this device. FindNext stores the name, coordinates, radius, enabled state and most recent event locally. It does not send these alerts to family members. Removing an area clears its event. Turning off an area does not revoke Android permissions. Revoke permissions in system settings if no longer needed.
+
+Run ./gradlew :app:testDebugUnitTest for validation and event tests. For device verification, use an emulator with Google Play services, start outside a test area, enable alerts, simulate entry then departure, and check the latest event and notification. Disable the area and repeat to confirm it stays silent. Test permission denial, reboot and deletion separately.
+
 ## Optional services
 
 For a development Firebase project, register the rebuild package and put its google-services.json in app/. The file is ignored by Git. Enable email and password sign-in. FamilyAccountContent uses Firestore collections findnextMemberships and findnextCircles with a members subcollection. Use a test project with reviewed access rules. The original Firestore rules were not recovered. Do not enable open database access.
@@ -22,4 +32,4 @@ Mapbox reads a public token from Firebase Remote Config under mapbox_token. Acco
 
 ## Missing functionality
 
-This is a partial reconstruction. Live sharing, background services, geofence alerts, the phone tracker and all Explore tools from the later APK are not restored. Saved places are local bookmarks. See RECOVERY.md for provenance of the reference files.
+This is a partial reconstruction. Live sharing, the continuous sharing service, the phone tracker and several Explore tools from the later APK are not restored. See RECOVERY.md for provenance of the reference files.
