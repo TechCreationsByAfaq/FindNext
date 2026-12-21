@@ -21,9 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 @Composable internal fun Title(text: String) {
     Text(text, fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Navy)
@@ -43,7 +41,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 @Composable internal fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
     FilledTonalIconButton(onClick) { Icon(icon, label) }
 }
-@Composable private fun Portrait(profile: Profile) {
+@Composable internal fun Portrait(profile: Profile) {
     val context = LocalContext.current
     val bitmap by produceState<android.graphics.Bitmap?>(null, profile.photo) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -102,59 +100,6 @@ import com.google.firebase.firestore.FirebaseFirestore
     }
 }
 
-@Composable internal fun Dashboard(tab: Tab, profile: Profile, choose: (Tab) -> Unit,
-    language: () -> Unit, edit: () -> Unit) {
-    val context = LocalContext.current
-    val configured = remember { FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME } }
-    val token = if (configured) rememberMapboxToken() else null
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Caption("FindNext")
-                Title(tab.label)
-            }
-            RoundIcon(Icons.Rounded.Person, "Edit profile", edit)
-        }
-        Box(Modifier.weight(1f)) {
-            if (tab == Tab.Map) UserLocationMap(token, Modifier.fillMaxSize())
-            else key(tab) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    when (tab) {
-                        Tab.Map -> Unit
-                        Tab.Family -> if (configured) {
-                            val auth = remember { FirebaseAuth.getInstance() }
-                            val db = remember { FirebaseFirestore.getInstance() }
-                            val user = rememberFirebaseUser(auth)
-                            FamilyAccountContent(profile, auth, db, user, rememberCircle(db, user?.uid))
-                        } else CardBox(Modifier.fillMaxWidth()) {
-                            Title("Family circles")
-                            Caption("This build needs Firebase setup before you can sign in or join a circle.")
-                        }
-                        Tab.Places -> {
-                            PlaceAlerts()
-                            SavedPlaces()
-                        }
-                        Tab.Explore -> CardBox(Modifier.fillMaxWidth()) {
-                            Portrait(profile)
-                            Title(profile.name)
-                            Caption(profile.role)
-                            Primary("Edit profile", action = edit)
-                            TextButton(language) { Text("Change language") }
-                            Caption("Place alerts and saved addresses stay on this phone. This build does not share live location.")
-                        }
-                    }
-                }
-            }
-        }
-        NavigationBar(containerColor = Color.White, windowInsets = WindowInsets(0)) {
-            Tab.entries.forEach { item ->
-                NavigationBarItem(tab == item, { choose(item) }, icon = { Icon(item.icon, null) },
-                    label = { Text(item.label) })
-            }
-        }
-    }
-}
 @Composable internal fun OpenMap(label: String, uri: String) {
     val context = LocalContext.current
     Primary(label) {
@@ -164,7 +109,9 @@ import com.google.firebase.firestore.FirebaseFirestore
         }
     }
 }
-@Composable private fun SavedPlaces() {
+@Composable internal fun SavedPlaces(show: (Spot) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = LocalContext.current.getSharedPreferences("places", 0)
     var places by remember { mutableStateOf(prefs.getStringSet("saved", emptySet()).orEmpty().toSet()) }
     fun save(next: Set<String>) {
@@ -183,7 +130,23 @@ import com.google.firebase.firestore.FirebaseFirestore
     places.sorted().forEach { place ->
         CardBox(Modifier.fillMaxWidth()) {
             Text(place)
-            OpenMap("Show on map", "geo:0,0?q=" + Uri.encode(place))
+            key(place) {
+                var searching by remember { mutableStateOf(false) }
+                var missing by remember { mutableStateOf(false) }
+                Primary(if (searching) "Looking up…" else "Show on map", enabled = !searching) {
+                    searching = true
+                    scope.launch {
+                        val found = searchSpot(context, place)
+                        searching = false
+                        missing = found == null
+                        if (found != null && place in places) show(found.copy(title = place))
+                    }
+                }
+                if (missing) {
+                    Caption("Address unavailable. Try another address or an external map.")
+                    OpenMap("Open maps", "geo:0,0?q=" + Uri.encode(place))
+                }
+            }
             TextButton({ save(places - place) }) { Text("Remove") }
         }
     }

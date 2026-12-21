@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
-@Composable internal fun PlaceAlerts() {
+@Composable internal fun PlaceAlerts(show: (Spot) -> Unit) {
     val app = LocalContext.current.applicationContext
     val prefs = remember { app.getSharedPreferences(ALERTS, 0) }
     val scope = rememberCoroutineScope()
@@ -126,7 +126,7 @@ import java.util.Date
                 Caption((if (it) "Arrived" else "Left") + " · " + DateFormat.getDateTimeInstance().format(Date(pin.time)))
             }
             val location = "${pin.lat},${pin.lon}"
-            OpenMap("Check pin", "geo:$location?q=$location")
+            Primary("Check pin") { show(pin.spot()) }
             if (pin.enabled) TextButton({ stop(pin, false) }, enabled = !busy) { Text("Turn off alerts") }
             if (!pin.enabled || !background || !notifications) {
                 TextButton({ request = pin.id; message = "" }, enabled = !busy) {

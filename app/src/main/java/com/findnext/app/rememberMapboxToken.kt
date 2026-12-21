@@ -83,7 +83,7 @@ private data class LocationFix(val point: Point, val accuracy: Accuracy, val req
 }
 
 @Composable
-internal fun UserLocationMap(token: String?, modifier: Modifier = Modifier) {
+internal fun UserLocationMap(token: String?, modifier: Modifier, onFix: (Spot) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var accuracy by remember { mutableStateOf(locationAccuracy(context)) }
@@ -126,16 +126,10 @@ internal fun UserLocationMap(token: String?, modifier: Modifier = Modifier) {
     Box(modifier) {
         val currentFix = fix
         if (currentFix != null && accuracy != Accuracy.None) {
+            val spot = Spot("My location", currentFix.point.latitude(), currentFix.point.longitude())
+            LaunchedEffect(spot) { onFix(spot) }
             if (token != null) LocationBasemap(token, currentFix, Modifier.matchParentSize())
-            else Column(Modifier.align(Alignment.Center).padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Title("Your location")
-                val coordinates = "${currentFix.point.latitude()},${currentFix.point.longitude()}"
-                Caption(coordinates)
-                Caption("Open these coordinates in your maps app.")
-                OpenMap("Show on map", "geo:$coordinates?q=$coordinates")
-            }
+            else StreetMap(spot)
             Box(Modifier.align(Alignment.TopEnd).padding(top = 70.dp, end = 14.dp)) {
                 RoundIcon(Icons.Rounded.MyLocation, "Refresh and center on my location") {
                     if (!searching) requestId++

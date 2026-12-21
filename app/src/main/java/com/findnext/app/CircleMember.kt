@@ -116,7 +116,7 @@ internal fun FamilyAccountContent(
     auth: FirebaseAuth,
     db: FirebaseFirestore,
     user: FirebaseUser?,
-    circle: CircleState
+    circle: CircleState, sharing: Boolean
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -189,7 +189,7 @@ internal fun FamilyAccountContent(
     } else {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Caption(user.email.orEmpty(), Modifier.weight(1f))
-            TextButton(onClick = { auth.signOut(); feedback = null }, enabled = !busy) { Text("Sign out") }
+            TextButton(onClick = { auth.signOut(); feedback = null }, enabled = !busy && !sharing) { Text("Sign out") }
         }
         val code = circle.code
         when {
