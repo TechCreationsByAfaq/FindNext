@@ -43,7 +43,7 @@ import java.util.Date
     LifecycleResumeEffect(app) {
         refresh++
         list = pins(app)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> list = pins(app) }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> list = pins(app); refresh++ }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onPauseOrDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
@@ -60,7 +60,7 @@ import java.util.Date
     }
     fun stop(pin: Pin, delete: Boolean) {
         message = ""
-        if (delete) prefs.edit().remove(pin.id).apply() else pin.copy(enabled = false).save(app)
+        if (delete) prefs.edit().remove("place:${pin.id}").apply() else pin.copy(enabled = false).save(app)
         app.getSystemService(NotificationManager::class.java).cancel(pin.id, 1)
         if (pin.enabled) {
             busy = true
@@ -72,6 +72,20 @@ import java.util.Date
     }
     CardBox(Modifier.fillMaxWidth()) {
         Title("Place alerts")
+        val unavailable=remember(refresh){prefs.getBoolean("monitoringUnavailable",false)}
+        if(unavailable && list.any{it.enabled}){
+            Primary("Reconnect place monitoring",enabled=!busy){
+                if(!app.canMonitor()) settings()
+                else {
+                    busy=true
+                    register(app,list.filter{it.enabled}) { ok ->
+                        prefs.edit().putBoolean("monitoringUnavailable",!ok).apply()
+                        message=if(ok)"Place monitoring reconnected." else "Check Location and Google Play services."
+                        busy=false
+                    }
+                }
+            }
+        }
         Caption("Get notified when this phone enters or leaves a saved area. Alerts may be delayed.")
         if (!creating) Primary("Add area", enabled = list.size < LIMIT && !busy) {
             creating = true
@@ -114,6 +128,16 @@ import java.util.Date
         if (message.isNotEmpty()) Caption(message)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
+    val events=remember(refresh){placeHistory(app)}
+    if(events.length()>0) CardBox(Modifier.fillMaxWidth()){
+        Title("Recent activity")
+        repeat(minOf(30,events.length())) { i ->
+            events.optJSONObject(i)?.let{ event->
+                Text(event.optString("message"))
+                Caption(DateFormat.getDateTimeInstance().format(Date(event.optLong("time"))))
+            }
+        }
+    }
     for (pin in list) key(pin.id) {
         CardBox(Modifier.fillMaxWidth()) {
             Text(pin.name, style = MaterialTheme.typography.titleLarge)
@@ -138,7 +162,7 @@ import java.util.Date
     }
     removing?.let { pin ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove ${pin.name}?") },
-            text = { Text("This stops alerts and deletes the latest event for this area.") },
+            text = { Text("This stops alerts for this place. Recent activity is kept.") },
             confirmButton = { TextButton({ stop(pin, true); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel") } })
     }
@@ -154,7 +178,7 @@ import java.util.Date
         AlertDialog(onDismissRequest = { request = null }, title = { Text(pin.name) },
             text = {
                 Column {
-                    Text("FindNext uses precise location even when closed to detect arrivals and departures on this phone. Android location access applies to the app. Only enabled areas send alerts.")
+                    Text("NearTrack uses precise location even when closed to detect arrivals and departures on this phone. Android location access applies to the app. Only enabled areas send alerts.")
                     Spacer(Modifier.height(10.dp))
                     Text("Choose Allow all the time under Location. You can revoke access in app settings. Google Play services is required.")
                     if (message.isNotEmpty()) Caption(message)
@@ -175,7 +199,7 @@ import java.util.Date
                         app.ensureChannel()
                         register(app, listOf(pin)) { success ->
                             busy = false
-                            if (success && prefs.contains(pin.id)) {
+                            if (success && prefs.contains("place:${pin.id}")) {
                                 pin.copy(enabled = true, arrived = null, time = 0).save(app)
                                 message = "Alerts enabled for ${pin.name}."
                             } else message = "Could not enable alerts. Check Google Play services and location settings."

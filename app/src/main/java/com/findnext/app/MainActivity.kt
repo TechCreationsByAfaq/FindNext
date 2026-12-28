@@ -33,10 +33,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 
-internal val Blue = Color(0xFF206DCF)
-internal val Navy = Color(0xFF112A4D)
-internal val InkLight = Color(0xFF506680)
-internal val Ice = Color(0xFFEFF6FC)
+internal val Blue = Color(0xFF2168C7)
+internal val Navy = Color(0xFF142B49)
+internal val InkLight = Color(0xFF536780)
+internal val Ice = Color(0xFFF1F7FD)
 internal val Pale = Color(0xFFDCEBFA)
 internal val Amber = Color(0xFFF09B22)
 internal val Violet = Color(0xFF8959F1)
@@ -49,7 +49,7 @@ internal val Sky = Brush.verticalGradient(listOf(Color(0xFF84BCF8), Ice, Ice))
 internal enum class Page { Splash, Language, Onboarding, Profile, Dashboard }
 internal enum class Tab(val label: String, val icon: ImageVector) {
     Map("Map", Icons.Rounded.Map), Family("Family", Icons.Rounded.People),
-    Places("Places", Icons.Rounded.Notifications), Explore("Explore", Icons.Rounded.Visibility)
+    Tracker("Phone Tracker", Icons.Rounded.PhoneAndroid), Places("Places", Icons.Rounded.Notifications), Explore("Explore", Icons.Rounded.Visibility)
 }
 internal enum class Tool { Location, Settings, PrivacyPolicy }
 internal data class Profile(val name: String, val role: String, val colorIndex: Int, val photo: String?) {
@@ -60,7 +60,10 @@ internal data class Profile(val name: String, val role: String, val colorIndex: 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.DKGRAY),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.rgb(241,247,253), android.graphics.Color.DKGRAY)
+        )
         setContent {
             FindNextTheme {
                 FindNextApp(getSharedPreferences("findnext", Context.MODE_PRIVATE), ::finish)
@@ -99,6 +102,7 @@ private fun FindNextApp(prefs: android.content.SharedPreferences, onExit: () -> 
     val profile = Profile(name, role, color, photo)
     LaunchedEffect(page) {
         if (page == Page.Splash) {
+            withFrameNanos { }
             delay(1150)
             page = when {
                 initialName != null -> Page.Dashboard
@@ -112,7 +116,7 @@ private fun FindNextApp(prefs: android.content.SharedPreferences, onExit: () -> 
         when (page) {
             Page.Language -> if (prefs.contains("name")) page = Page.Dashboard else exit = true
             Page.Onboarding -> if (onboarding > 0) {
-                onboarding = 0
+                onboarding--
             } else {
                 page = Page.Language
             }
@@ -148,11 +152,12 @@ private fun FindNextApp(prefs: android.content.SharedPreferences, onExit: () -> 
                     prefs.edit().putString("language", language).apply()
                     page = if (prefs.contains("name")) Page.Dashboard else Page.Onboarding
                 })
-            Page.Onboarding -> OnboardScreen(onboarding, { page = Page.Profile }) { if (onboarding == 0) onboarding++ else page = Page.Profile }
+            Page.Onboarding -> OnboardScreen(onboarding, { page = Page.Profile }) { if (onboarding < 2) onboarding++ else page = Page.Profile }
             Page.Profile -> ProfileScreen(profile, prefs.contains("name"),
                 onName = { name = it }, onRole = { role = it }, onColor = { color = it },
                 onPhoto = { photo = it?.toString() }, onSave = {
-                    name = name.trim()
+                    name = familyName(name.trim()).trimEnd()
+                    role = familyRole(role)
                     prefs.edit().putString("name", name).putString("role", role).putInt("pin", color)
                         .putString("photo", photo).apply()
                     page = Page.Dashboard
@@ -162,7 +167,7 @@ private fun FindNextApp(prefs: android.content.SharedPreferences, onExit: () -> 
                 { draftLanguage = language; page = Page.Language }, { page = Page.Profile })
         }
     }
-    if (exit) AlertDialog(onDismissRequest = { exit = false }, title = { Text("Exit FindNext?") },
+    if (exit) AlertDialog(onDismissRequest = { exit = false }, title = { Text("Exit NearTrack?") }, text={Text("Are you sure you want to close the app?")},
         confirmButton = { TextButton(onClick = onExit) { Text("Exit") } },
         dismissButton = { TextButton(onClick = { exit = false }) { Text("Stay") } })
 }

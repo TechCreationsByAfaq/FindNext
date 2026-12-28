@@ -30,9 +30,10 @@ import com.google.firebase.firestore.FirebaseFirestore
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 
-internal enum class Panel { HOME, SHARE, PICK, RESULT }
+internal enum class Panel { HOME, VIEW, SETTINGS, PRIVACY, LOCAL, ACCOUNT, SHARE, PICK, RESULT }
 internal enum class FamilyPage { Family, Circle }
 
 @Composable internal fun Dashboard(tab: Tab, profile: Profile, choose: (Tab) -> Unit,
@@ -45,13 +46,26 @@ internal enum class FamilyPage { Family, Circle }
     val auth = if (configured) remember { FirebaseAuth.getInstance() } else null
     val user = if (auth != null) rememberFirebaseUser(auth) else null
     val circle = if (db != null) rememberCircle(db, user?.uid) else CircleState()
-    val sharing = remember(user?.uid, circle.code) { CircleSharing(db, user?.uid, circle.code) }
-    LifecycleStartEffect(sharing) { onStopOrDispose { sharing.stop() } }
-    var page by rememberSaveable { mutableStateOf(FamilyPage.Family) }
+    val active by LiveSharing.session.collectAsState()
+    val status by LiveSharing.status.collectAsState()
+    val stopping by LiveSharing.revoking.collectAsState()
+    var error by remember { mutableStateOf<String?>(if(configured) null else "Firebase configuration is missing in this build.") }
+    var refresh by remember { mutableIntStateOf(0) }
+    val locations=rememberFamilyLocations(db,circle.code?.takeUnless { circle.closing },user?.uid,refresh)
+    LaunchedEffect(circle.closing, active) {
+        if (circle.closing && active != null) LiveSharing.stop(context, "This circle is being deleted.")
+    }
+    fun requestFamily(){
+        if(auth!=null && user==null) scope.launch {
+            try { auth.signInAnonymously().await(); error=null }
+            catch(e:Exception){error="Sign in under Explore > Settings > Help & Support > Family account."}
+        }
+    }
     var panel by remember { mutableStateOf(Panel.HOME) }
+    var fromSettings by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Spot?>(null) }
     var here by remember { mutableStateOf<Spot?>(null) }
-    var denied by remember { mutableStateOf(false) }
+    var selectedDevice by remember { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("pinned_map", 0) }
     var saved by remember {
         mutableStateOf(runCatching {
@@ -59,17 +73,26 @@ internal enum class FamilyPage { Family, Circle }
             Spot(json.getString("name"), json.getDouble("lat"), json.getDouble("lon"))
         }.getOrNull())
     }
-    fun home() { panel = Panel.HOME }
-    fun show(spot: Spot) { result = spot; panel = Panel.RESULT }
-    fun invite() { home(); page = FamilyPage.Circle; choose(Tab.Family) }
-    fun pick() { panel = Panel.PICK }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        denied = !it.values.any { allowed -> allowed }
-        if (!denied && panel == Panel.SHARE) sharing.start(scope, context, profile.name)
+    fun home() { panel = Panel.HOME; selectedDevice=null; fromSettings=false }
+    fun shareText(text:String){
+        val send=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text)
+        try { context.startActivity(Intent.createChooser(send,"Share")) }
+        catch(e:android.content.ActivityNotFoundException){
+            android.widget.Toast.makeText(context,"No sharing app is available.",android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
+    suspend fun refreshReports(){
+        val code=requireNotNull(circle.code)
+        requireNotNull(db).collection("findnextCircles").document(code).collection("signals")
+            .get(com.google.firebase.firestore.Source.SERVER).await()
+        refresh++
+    }
+    fun show(spot: Spot) { result = spot; panel = Panel.RESULT }
+    fun invite() { home(); choose(Tab.Family) }
+    fun pick() { panel = Panel.PICK }
     when (panel) {
         Panel.PICK -> {
-            PinPicker(saved ?: here, ::home) {
+            PinPicker(token, here ?: saved, ::home) {
                 saved = it
                 prefs.edit().putString("pin", JSONObject().put("name", it.title)
                     .put("lat", it.lat).put("lon", it.lon).toString()).apply()
@@ -85,7 +108,7 @@ internal enum class FamilyPage { Family, Circle }
                     TextButton({ home() }) { Text("Back") }
                     Title("Location")
                 }
-                Box(Modifier.weight(1f)) { StreetMap(spot) }
+                Box(Modifier.weight(1f)) { if (token == null) StreetMap(spot) else MapboxReport(token, com.mapbox.geojson.Point.fromLngLat(spot.lon, spot.lat), spot.title) }
                 CardBox(Modifier.fillMaxWidth()) {
                     Text(spot.title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
                     Caption("${spot.lat}, ${spot.lon}")
@@ -101,135 +124,114 @@ internal enum class FamilyPage { Family, Circle }
             }
             return
         }
-        Panel.SHARE -> {
-            SharingPage(sharing, circle.code != null && user != null, ::home, ::invite) {
-                permission.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                    android.Manifest.permission.ACCESS_FINE_LOCATION))
+        Panel.SHARE, Panel.ACCOUNT -> {
+            fun returnFromAccount() { if (fromSettings) panel = Panel.SETTINGS else home() }
+            BackHandler { returnFromAccount() }
+            AppWindow(null, choose) {
+                if (panel == Panel.SHARE) {
+                    val local = context.getSharedPreferences("findnext", 0)
+                    val family = local.getString("circleDisplay:" + (circle.code ?: "local"), null)
+                        ?: circle.displayName ?: if (circle.code == null || local.getString("createdCircle", null) == circle.code)
+                            profile.name + "\u2019s Family" else "My Family"
+                    FamilySharingScreen(profile, user?.uid, circle, family, locations.devices.map { it.uid }.toSet(),
+                        status, stopping, back = ::returnFromAccount, openFamily = ::invite,
+                        stop = { LiveSharing.stop(context) })
+                } else PageFrame("Family account", back = ::returnFromAccount) {
+                    if (auth == null || db == null) Note("Firebase configuration is missing in this build.")
+                    else FamilyAccountContent(profile, auth, db, user, circle, active != null || stopping)
+                }
             }
-            if (denied) AlertDialog(onDismissRequest = { denied = false }, title = { Text("Location access needed") },
-                text = { Text("Sharing is off. Enable location in Android settings to start sharing.") },
-                confirmButton = { TextButton({ denied = false }) { Text("OK") } })
+            return
+        }
+        Panel.SETTINGS -> {
+            BackHandler { home() }
+            NearTrackSettings(auth, user, active != null || stopping, ::home, edit, language,
+                { fromSettings = true; panel = Panel.SHARE },
+                { fromSettings = true; panel = Panel.ACCOUNT },
+                { panel = Panel.PRIVACY }, ::shareText)
+            return
+        }
+        Panel.LOCAL, Panel.VIEW, Panel.PRIVACY -> {
+            fun back(){
+                when {
+                    panel==Panel.PRIVACY -> panel=Panel.SETTINGS
+                    panel==Panel.VIEW && selectedDevice!=null -> selectedDevice=null
+                    else -> home()
+                }
+            }
+            BackHandler { back() }
+            AppWindow(Tab.Explore,{ home();choose(it) }){
+                when(panel){
+                    Panel.LOCAL -> PageFrame("My Location",back=::back){
+                        UserLocationMap(token,Modifier.fillMaxWidth().height(320.dp)){here=it}
+                        here?.let{
+                            Note("${it.lat}, ${it.lon}")
+                            Action("Share location"){shareText("https://maps.google.com/?q=${it.lat},${it.lon}")}
+                        }
+                    }
+                    Panel.VIEW -> PageFrame("Family View",back=::back){
+                        val available=circle.members.filter{it.uid!=user?.uid}.mapNotNull { person ->
+                            locations.devices.firstOrNull{it.uid==person.uid}?.let{ person to it }
+                        }
+                        val current=available.firstOrNull{it.first.uid==selectedDevice}
+                        if(selectedDevice==null){
+                            Note("Choose a family member who has shared their location.")
+                            if(available.isEmpty()) Tile("Find My Phone","No other family devices have shared a location yet.")
+                            available.forEach{(person,device)->
+                                Tile(person.name,device.updateLabel()){selectedDevice=person.uid}
+                            }
+                            Action("View family",click=::invite)
+                        }else{
+                            if(current==null) Note("This device no longer has a shared location.")
+                            else {
+                                Heading(current.first.name)
+                                ReportMap(token,current.second,current.first.name,320)
+                                Note(current.second.updateLabel())
+                            }
+                            var checking by remember{mutableStateOf(false)}
+                            var feedback by remember{mutableStateOf("")}
+                            Action("Refresh location",enabled=!checking){
+                                checking=true
+                                scope.launch{
+                                    try { refreshReports();feedback="Location checked." }
+                                    catch(e:CancellationException){throw e}
+                                    catch(e:Exception){feedback="Couldn't check for a newer location."}
+                                    finally{checking=false}
+                                }
+                            }
+                            if(feedback.isNotEmpty()) Note(feedback)
+                        }
+                    }
+                    Panel.PRIVACY -> PageFrame("Privacy Policy",back=::back){
+                        Heading("Profile and account")
+                        Note("Your profile and language are saved on this device. Firebase identifies your account. When you join or create a family, its members can see your name and role.")
+                        Heading("Location and maps")
+                        Note("Location permission lets you see your position. Sharing a map link sends coordinates to the people you choose. Live sharing sends your position, phone model and optional self-reported number to your circle. Reports expire within two minutes of the last update.")
+                        Note("Mapbox provides map tiles and telemetry controls in its attribution menu. OpenStreetMap provides fallback tiles and the pin picker. Tile requests reveal the viewed area to the provider.")
+                        Heading("Your choices")
+                        Note("Place alerts use background location with permission. Places and alert history are saved locally. You can change permission in Android settings. Clearing storage can remove access to your family account.")
+                    }
+                    else -> Unit
+                }
+            }
             return
         }
         Panel.HOME -> Unit
     }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Caption("FindNext")
-                Title(tab.label)
-            }
-            if (tab == Tab.Map) RoundIcon(Icons.Rounded.AddLocationAlt, "Pin location", ::pick)
-            RoundIcon(Icons.Rounded.Person, "Edit profile", edit)
-        }
-        Box(Modifier.weight(1f)) {
-            if (tab == Tab.Map) {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) {
-                        UserLocationMap(token, Modifier.fillMaxSize()) { here = it }
-                        saved?.let { spot ->
-                            FilledTonalButton({ show(spot) }, Modifier.align(Alignment.TopStart).padding(8.dp).fillMaxWidth(.66f)) {
-                                Icon(Icons.Rounded.Place, null)
-                                Text(spot.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (sharing.notice.isNotBlank()) Caption(sharing.notice, Modifier.padding(horizontal = 16.dp))
-                    Row(Modifier.fillMaxWidth().padding(12.dp).height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val button = Modifier.weight(1f).heightIn(min = 56.dp).fillMaxHeight()
-                        Button(::invite, button, shape = CardShape, contentPadding = PaddingValues(6.dp)) {
-                            Text("Invite Members", textAlign = TextAlign.Center)
-                        }
-                        Button({ panel = Panel.SHARE }, button, shape = CardShape, contentPadding = PaddingValues(6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (sharing.phase == Phase.LIVE) Coral else Navy)) {
-                            Text(sharing.phase.actionLabel(), textAlign = TextAlign.Center)
-                        }
-                    }
-                }
-            } else key(tab) {
-                Column(Modifier.fillMaxSize()) {
-                    if (tab == Tab.Family) {
-                        TabRow(selectedTabIndex = page.ordinal, containerColor = Color.White) {
-                            FamilyPage.entries.forEach { option ->
-                                androidx.compose.material3.Tab(selected = page == option, onClick = { page = option },
-                                    text = { Text(option.name) })
-                            }
-                        }
-                    }
-                    key(page) {
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            when (tab) {
-                                Tab.Map -> Unit
-                                Tab.Family -> if (page == FamilyPage.Family)
-                                    FamilyRoster(profile, circle, db, user?.uid, ::invite, ::show)
-                                else if (db != null && auth != null)
-                                    FamilyAccountContent(profile, auth, db, user, circle, sharing.phase != Phase.OFF)
-                                else CardBox(Modifier.fillMaxWidth()) {
-                                    Title("Family circle")
-                                    Caption("This build needs Firebase configuration to sign in or invite members.")
-                                    TextButton({ page = FamilyPage.Family }) { Text("View family") }
-                                }
-                                Tab.Places -> {
-                                    PlaceAlerts(::show)
-                                    SavedPlaces(::show)
-                                }
-                                Tab.Explore -> Explore(profile, saved, ::show, ::pick, ::invite,
-                                    { choose(Tab.Places) }, { panel = Panel.SHARE }, sharing.phase, language, edit)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        NavigationBar(containerColor = Color.White, windowInsets = WindowInsets(0)) {
-            Tab.entries.forEach { item ->
-                NavigationBarItem(tab == item, {
-                    if (item == Tab.Family) page = FamilyPage.Family
-                    choose(item)
-                }, icon = { Icon(item.icon, null) }, label = { Text(item.label) })
-            }
-        }
+    if(tab!=Tab.Explore && tab!=Tab.Places){
+        SafetyFlow(tab,choose,profile,circle,user?.uid,token,locations,active!=null,stopping,status,
+            { if(!it) LiveSharing.stop(context) },::refreshReports,edit,error,::requestFamily)
+        return
     }
-}
+    AppWindow(if(tab==Tab.Places) Tab.Explore else tab,choose){
+        if(tab==Tab.Places) PageFrame("Places & Alerts",back={choose(Tab.Explore)}) {
+            PlaceAlerts(::show)
+            SavedPlaces(::show)
 
-@Composable private fun Explore(profile: Profile, saved: Spot?, show: (Spot) -> Unit, pick: () -> Unit,
-    invite: () -> Unit, places: () -> Unit, share: () -> Unit, phase: Phase, language: () -> Unit, edit: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Navy, Blue)), CardShape)
-        .clickable(onClick = edit).padding(20.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Portrait(profile)
-        Column(Modifier.weight(1f)) {
-            Text(profile.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text(profile.role, color = Pale)
-        }
-        Icon(Icons.Rounded.Edit, "Edit profile", tint = Color.White)
-    }
-    Text("Quick actions", fontWeight = FontWeight.Bold, color = Navy, fontSize = 18.sp)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActionTile(Icons.Rounded.AddLocationAlt, "Pin location", Blue, pick)
-        ActionTile(Icons.Rounded.Notifications, "Place alerts", Teal, places)
-    }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActionTile(Icons.Rounded.GroupAdd, "Invite Members", Violet, invite)
-        ActionTile(Icons.Rounded.Share, phase.actionLabel(), Coral, share)
-    }
-    CardBox(Modifier.fillMaxWidth()) {
-        saved?.let {
-            Text("Saved pin", fontWeight = FontWeight.Bold)
-            TextButton({ show(it) }) { Icon(Icons.Rounded.Place, null); Text(it.title) }
-            HorizontalDivider()
-        }
-        TextButton(language) { Icon(Icons.Rounded.Language, null); Spacer(Modifier.width(10.dp)); Text("Change language") }
-    }
-}
-
-@Composable private fun RowScope.ActionTile(icon: ImageVector, title: String, color: Color, click: () -> Unit) {
-    Surface(onClick = click, modifier = Modifier.weight(1f).fillMaxHeight(), shape = CardShape, color = Color.White) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(icon, null, Modifier.background(color.copy(alpha = .12f), CircleShape).padding(10.dp), tint = color)
-            Text(title, fontWeight = FontWeight.SemiBold, color = Navy)
+        } else Box(Modifier.weight(1f)) {
+            ExploreScreen(saved, ::show, { panel = Panel.VIEW }, { panel = Panel.LOCAL },
+                { choose(Tab.Places) }, { panel = Panel.SETTINGS }, ::pick,
+                { panel = Panel.SHARE })
         }
     }
 }

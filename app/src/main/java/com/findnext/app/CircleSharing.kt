@@ -53,19 +53,24 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
         val target = ref ?: return
         val store = db ?: return
         if (phase != Phase.OFF) return
+        val signal = target.parent.parent!!.collection("signals").document(target.id)
         val active = AtomicBoolean(true)
         running = active
         phase = Phase.STARTING
         notice = "Waiting for a location fix and server confirmation."
         job = scope.launch {
             try {
+                val clock = store.circleClock(target.id)
                 while (isActive && active.get()) {
                     val fix = preciseFix(context) ?: error("Location unavailable")
                     ensureActive()
                     val point = GeoPoint(fix.latitude, fix.longitude)
                     val upload = store.runTransaction { tx ->
                         check(active.get())
-                        tx.set(target, mapOf("device" to name, "point" to point,
+                        tx.set(target, mapOf("device" to name.take(80).ifBlank { "Android phone" }, "point" to point,
+                            "expiresAt" to clock.expiry(),
+                            "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.set(signal, mapOf(
                             "updatedAt" to FieldValue.serverTimestamp()))
                         Unit
                     }
@@ -74,7 +79,7 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
                     pending = null
                     ensureActive()
                     phase = Phase.LIVE
-                    notice = "Sharing with your circle while FindNext is open."
+                    notice = "Sharing with your circle while NearTrack is open."
                     delay(30000)
                 }
             } catch (cancelled: CancellationException) {
@@ -92,7 +97,9 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
         phase = Phase.STOPPING
         notice = "Updates stopped. Removing the last location…"
         fun removeLocation() {
-            ref?.delete()?.addOnCompleteListener {
+            val target = requireNotNull(ref)
+            val signal = target.parent.parent!!.collection("signals").document(target.id)
+            requireNotNull(db).batch().delete(target).delete(signal).commit().addOnCompleteListener {
                 phase = if (it.isSuccessful) Phase.OFF else Phase.RETRY
                 notice = if (it.isSuccessful) reason else "Updates stopped. Could not remove the last location. Retry when connected."
             }
@@ -117,7 +124,7 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
             Icon(Icons.Rounded.LocationOn, null, tint = Blue, modifier = Modifier.size(36.dp))
             if (phase == Phase.OFF) {
                 Text("Share with your circle", fontWeight = FontWeight.Bold)
-                Caption("Members will see your name and current position. FindNext updates it about every 30 seconds while open. Leaving the dashboard stops updates and requests removal of your last position.")
+                Caption("Members will see your name and current position. NearTrack updates it about every 30 seconds while open. Leaving the dashboard stops updates and requests removal of your last position.")
                 if (!canShare) Caption("Sign in and join or create a circle first.")
             } else {
                 Text("Your family circle", fontWeight = FontWeight.Bold)
@@ -139,24 +146,13 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
 
 @Composable internal fun FamilyRoster(profile: Profile, circle: CircleState, db: FirebaseFirestore?,
     uid: String?, openCircle: () -> Unit, show: (Spot) -> Unit) {
-    var locations by remember(circle.code, uid) { mutableStateOf(emptyList<Pair<Spot, Long>>()) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15000) } }
-    DisposableEffect(db, circle.code, uid, circle.members) {
-        val listener = circle.code?.let { code ->
-            db?.collection("findnextCircles")?.document(code)?.collection("locations")
-                ?.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, _ ->
-                    locations = if (snapshot == null || snapshot.metadata.isFromCache) emptyList()
-                    else snapshot.documents.mapNotNull { doc ->
-                        val member = circle.members.find { it.uid == doc.id } ?: return@mapNotNull null
-                        val point = doc.getGeoPoint("point") ?: return@mapNotNull null
-                        val stamp = doc.getTimestamp("updatedAt")?.toDate()?.time ?: return@mapNotNull null
-                        Spot(member.name, point.latitude, point.longitude) to stamp
-                    }
-                }
-        }
-        onDispose { listener?.remove() }
+    val reports = rememberReports(db, circle.code, uid)
+    val locations = reports.rows.mapNotNull { row ->
+        val member = circle.members.find { it.uid == row.id } ?: return@mapNotNull null
+        val point = row.getGeoPoint("point") ?: return@mapNotNull null
+        Spot(member.name, point.latitude, point.longitude)
     }
+    reports.error?.let { Caption(it) }
     CardBox(Modifier.fillMaxWidth()) {
         Text("Family members", fontWeight = FontWeight.Bold)
         Text(profile.name + " (You)", color = Blue)
@@ -164,7 +160,7 @@ internal class CircleSharing(private val db: FirebaseFirestore?, private val uid
         if (circle.code == null) Caption("Open Circle to sign in, join a group or invite members.")
         Primary(if (circle.code == null) "Open Circle" else "Invite Members", action = openCircle)
     }
-    locations.filter { now - it.second in -15000L..120000L }.forEach { (spot, _) ->
+    locations.forEach { spot ->
         CardBox(Modifier.fillMaxWidth()) {
             Text(spot.title)
             TextButton({ show(spot) }) { Text("View recent location") }

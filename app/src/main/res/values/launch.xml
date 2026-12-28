@@ -1,0 +1,10 @@
+<resources>
+    <color name="launch_sky">#E1EFFC</color>
+    <style name="FindNextLaunchBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:statusBarColor">@color/launch_sky</item>
+        <item name="android:navigationBarColor">@color/launch_sky</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="FindNextLaunch" parent="FindNextLaunchBase" />
+</resources>

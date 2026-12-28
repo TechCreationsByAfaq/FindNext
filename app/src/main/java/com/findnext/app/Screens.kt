@@ -1,5 +1,6 @@
 package com.findnext.app
 
+import androidx.compose.ui.draw.clip
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,15 +79,27 @@ import kotlinx.coroutines.launch
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.onSuccess { onPhoto(uri) }
     }
-    Column(Modifier.fillMaxSize().background(Sky).safeDrawingPadding().imePadding()
-        .verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Title(if (editing) "Edit profile" else "Create your profile")
-        Portrait(profile)
+    val expanded=remember {mutableStateOf(editing)}
+    Column(Modifier.fillMaxSize().background(Ice).safeDrawingPadding().imePadding()
+        .verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement=Arrangement.spacedBy(14.dp)){
+        Title(if(editing)"Edit profile" else "Create your profile")
+        Caption("This is how your family sees you.")
+        Box(Modifier.fillMaxWidth().height(200.dp).clip(CardShape).background(Color(0xFFDCEAF8)),
+            contentAlignment=Alignment.Center){
+            ProfileMapPreview()
+            Text("Map preview",Modifier.align(Alignment.TopEnd).padding(8.dp)
+                .background(Color.White,CircleShape).padding(horizontal=10.dp,vertical=4.dp),
+                color=Navy,style=MaterialTheme.typography.labelSmall)
+            Column(Modifier.clickable(onClickLabel="Change profile photo or pin color") {
+                expanded.value=!expanded.value
+            },horizontalAlignment=Alignment.CenterHorizontally){
+                Portrait(profile)
+                Text(profile.name.ifBlank{"You"},Modifier.background(Navy,CircleShape).padding(horizontal=20.dp,vertical=4.dp),color=Color.White,maxLines=1)
+            }
+        }
+        if(expanded.value){
         TextButton({ picker.launch(arrayOf("image/*")) }) { Text("Choose photo") }
         if (profile.photo != null) TextButton({ onPhoto(null) }) { Text("Remove photo") }
-        OutlinedTextField(profile.name, { onName(it.take(48)) }, label = { Text("Name") }, singleLine = true)
-        OutlinedTextField(profile.role, { onRole(it.take(32)) }, label = { Text("Family role") }, singleLine = true)
         Caption("Choose your pin color")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PinColors.forEachIndexed { i, color ->
@@ -96,7 +109,36 @@ import kotlinx.coroutines.launch
                 }
             }
         }
-        Primary("Save profile", Modifier.fillMaxWidth(), profile.name.isNotBlank() && profile.role.isNotBlank(), onSave)
+        }
+        TextField(profile.name,{onName(familyName(it))},Modifier.fillMaxWidth(),singleLine=true,label={Text("Your name")},shape=CardShape,colors=TextFieldDefaults.colors(unfocusedContainerColor=Color.White,focusedContainerColor=Color.White,unfocusedIndicatorColor=Color.Transparent))
+        val showRoles = remember { mutableStateOf(false) }
+        Surface(onClick={showRoles.value=true},modifier=Modifier.fillMaxWidth(),shape=CardShape,color=Color.White) {
+            Column(Modifier.padding(horizontal=16.dp,vertical=10.dp)) {
+                Caption("Family role")
+                Text(if(profile.role.isBlank()) "Select your role" else familyRole(profile.role),color=Navy)
+            }
+        }
+        if(showRoles.value) {
+            AlertDialog(onDismissRequest={showRoles.value=false},title={Text("Family role")},
+                text={
+                    Column(Modifier.verticalScroll(rememberScrollState())){
+                        familyRoles.forEach { role ->
+                            Row(Modifier.fillMaxWidth().clickable {
+                                onRole(role)
+                                showRoles.value=false
+                            }.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
+                                RadioButton(profile.role.isNotBlank() && familyRole(profile.role)==role,onClick=null)
+                                Spacer(Modifier.width(12.dp))
+                                Text(role)
+                            }
+                        }
+                    }
+                },
+                confirmButton={TextButton({showRoles.value=false}){Text("Cancel")}})
+        }
+        Caption("You control when your location is shared.")
+        Spacer(Modifier.weight(1f))
+        Primary(if(editing)"Save profile" else "Create profile", Modifier.fillMaxWidth(), profile.name.isNotBlank() && profile.role.isNotBlank(), onSave)
     }
 }
 

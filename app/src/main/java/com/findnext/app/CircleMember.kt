@@ -27,22 +27,17 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
+
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 internal data class CircleMember(val uid: String, val name: String, val role: String)
-private val inviteCodePattern = Regex("[A-Za-z0-9]{20}")
-
-private fun inviteCodeFrom(text: String?): String? =
-    text?.trim()?.takeIf(inviteCodePattern::matches)
-
 internal data class CircleState(
+    val ownerUid:String?=null,
+    val displayName: String? = null,
+    val closing: Boolean = false,
     val loaded: Boolean = false,
     val code: String? = null,
     val members: List<CircleMember> = emptyList(),
@@ -88,26 +83,64 @@ internal fun rememberCircle(db: FirebaseFirestore, uid: String?): CircleState {
         }
         onDispose { registration?.remove() }
     }
-    return circle.copy(members = members, error = circle.error ?: memberError)
+    var closing by remember(db, uid, code) { mutableStateOf(false) }
+    var ownerError by remember(db, uid, code) { mutableStateOf<String?>(null) }
+    var sharedName by remember(db, uid, code) { mutableStateOf<String?>(null) }
+    var owner by remember(db, uid, code){mutableStateOf<String?>(null)}
+    DisposableEffect(db,uid,code){
+        val listener=code?.let { db.collection("findnextCircles").document(it).addSnapshotListener { snap,error ->
+            owner=snap?.getString("ownerUid")
+            sharedName = snap?.getString("circleName")?.takeIf { it.isNotBlank() }
+            closing = snap?.getBoolean("closing") == true
+                ownerError = if (error == null) null else "Could not load circle owner."
+         } }
+        onDispose { listener?.remove() }
+    }
+    return circle.copy(displayName = sharedName, closing = closing, ownerUid=owner,members = members, error = circle.error ?: memberError ?: ownerError)
 }
 
-private suspend fun saveMembership(
+internal class CircleFailure(val explanation:String, cause:Throwable?=null):Exception(explanation,cause)
+
+internal suspend fun saveMembership(
     db: FirebaseFirestore,
     uid: String,
     profile: Profile,
     inviteCode: String?
-) {
+): String {
+    val fields = memberFields(profile.name,profile.role)
     val circles = db.collection("findnextCircles")
-    val circle = inviteCode?.let(circles::document) ?: circles.document()
+    val circle = if (inviteCode == null) circles.document()
+        else circles.document(requireNotNull(inviteCodeFrom(inviteCode)))
     val membership = db.collection("findnextMemberships").document(uid)
     val member = circle.collection("members").document(uid)
+    val stage = java.util.concurrent.atomic.AtomicReference("membership lookup")
+    try {
     db.runTransaction { transaction ->
-        check(!transaction.get(membership).exists()) { "Already in a family circle" }
+        stage.set("membership lookup")
+        if(transaction.get(membership).exists()) throw CircleFailure("You already belong to a circle.")
+        stage.set(if(inviteCode==null) "circle creation" else "joining the circle")
         if (inviteCode == null) transaction.set(circle, mapOf("ownerUid" to uid))
         transaction.set(membership, mapOf("circleId" to circle.id))
-        transaction.set(member, mapOf("name" to profile.name, "role" to profile.role))
+        transaction.set(member, fields)
         Unit
     }.await()
+    } catch(e:kotlinx.coroutines.CancellationException){ throw e }
+    catch(e:Exception) {
+        val causes=generateSequence<Throwable>(e){it.cause}.take(8).toList()
+        causes.filterIsInstance<CircleFailure>().firstOrNull()?.let{throw it}
+        val code=causes.filterIsInstance<com.google.firebase.firestore.FirebaseFirestoreException>()
+            .firstOrNull()?.code?.name ?: e.javaClass.simpleName
+        android.util.Log.w("FindNextCircle","Failed at ${stage.get()}: $code")
+        val hint=when(code){
+            "PERMISSION_DENIED" -> "Firestore denied this request. Check circle access rules."
+            "UNAUTHENTICATED" -> "Sign in again and retry."
+            "UNAVAILABLE","DEADLINE_EXCEEDED" -> "Firestore is temporarily unreachable. Please retry."
+            "RESOURCE_EXHAUSTED" -> "Firestore has reached a usage limit."
+            else -> "Unable to complete this request."
+        }
+        throw CircleFailure("${stage.get().replaceFirstChar{it.uppercase()}} failed ($code). $hint",e)
+    }
+    return circle.id
 }
 
 @Composable
@@ -123,6 +156,11 @@ internal fun FamilyAccountContent(
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var joinCode by rememberSaveable(user?.uid) { mutableStateOf("") }
+
+    val scan = rememberInviteScanner({ feedback = it }) {
+        joinCode = it
+        feedback = "Invite code scanned. Tap Join circle to continue."
+    }
 
     fun submit(failureMessage: String, action: suspend () -> Unit) {
         if (busy) return
@@ -194,7 +232,8 @@ internal fun FamilyAccountContent(
         val code = circle.code
         when {
             code != null -> {
-                CardBox(Modifier.fillMaxWidth()) {
+                if (circle.closing) Caption("This circle is being deleted. Invitations and sharing are disabled.")
+                else CardBox(Modifier.fillMaxWidth()) {
                     Text("Invite code", fontWeight = FontWeight.Bold)
                     Text(code)
                     inviteCodeFrom(code)?.let { InviteQrCode(it) }
@@ -202,12 +241,12 @@ internal fun FamilyAccountContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("FindNext invite code", code))
+                                .setPrimaryClip(ClipData.newPlainText("NearTrack invite code", code))
                             feedback = "Invite code copied."
                         }) { Text("Copy code") }
                         TextButton(onClick = {
                             val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, "Join my FindNext circle with this code: $code")
+                                .putExtra(Intent.EXTRA_TEXT, "Join my NearTrack circle with this code: $code")
                             context.startActivity(Intent.createChooser(intent, "Share invite code"))
                         }) { Text("Share code") }
                     }
@@ -218,6 +257,24 @@ internal fun FamilyAccountContent(
                         Text(if (member.uid == user.uid) "${member.name} (You)" else member.name,
                             fontWeight = FontWeight.Bold)
                         Caption(member.role)
+                        if (circle.ownerUid == user.uid && member.uid != user.uid && !circle.closing) {
+                            var remove by remember(code, member.uid) { mutableStateOf(false) }
+                            TextButton({ remove = true }, enabled = !busy) { Text("Remove member") }
+                            if (remove) AlertDialog(
+                                onDismissRequest = { remove = false },
+                                title = { Text("Remove ${member.name}?") },
+                                text = { Text("Their shared location will be deleted. This account cannot rejoin with the same invite.") },
+                                dismissButton = { TextButton({ remove = false }) { Text("Cancel") } },
+                                confirmButton = { TextButton({
+                                    remove = false
+                                    submit("Could not remove member.") { removeMember(db, code, member.uid) }
+                                }, enabled = !busy) { Text("Remove") } })
+                        }
+                    }
+                }
+                if (circle.ownerUid == user.uid) {
+                    DeleteCircleControl(db, code, user.uid, circle.closing, sharing, !busy) {
+                        feedback = "Circle deleted."
                     }
                 }
             }
@@ -229,7 +286,7 @@ internal fun FamilyAccountContent(
                 }
                 CardBox(Modifier.fillMaxWidth()) {
                     val validCode = inviteCodeFrom(joinCode)
-                    OutlinedTextField(joinCode, { joinCode = it.take(24) }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(joinCode, { joinCode = it.trim() }, Modifier.fillMaxWidth(),
                         label = { Text("Invite code") }, singleLine = true, enabled = !busy)
                     Spacer(Modifier.height(8.dp))
                     Primary("Join circle", Modifier.fillMaxWidth(),
@@ -240,22 +297,7 @@ internal fun FamilyAccountContent(
                         }
                     }
                     OutlinedButton(
-                        onClick = {
-                            submit("Could not open the QR scanner. You can enter the invite code manually.") {
-                                val options = GmsBarcodeScannerOptions.Builder()
-                                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                                    .enableAutoZoom()
-                                    .build()
-                                val result = GmsBarcodeScanning.getClient(context, options).startScan().await()
-                                val scannedCode = inviteCodeFrom(result.rawValue)
-                                if (scannedCode == null) {
-                                    feedback = "Scan a FindNext invite QR code or enter the code manually."
-                                } else {
-                                    joinCode = scannedCode
-                                    feedback = "Invite code scanned. Tap Join circle to continue."
-                                }
-                            }
-                        },
+                        onClick = { feedback = null; joinCode = ""; scan() },
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         enabled = !busy
                     ) {
@@ -274,9 +316,9 @@ internal fun FamilyAccountContent(
 }
 
 @Composable
-private fun InviteQrCode(code: String) {
+internal fun InviteQrCode(code: String) {
     val image = remember(code) {
-        val matrix = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, 256, 256)
+        val matrix = inviteMatrix(code)
         val pixels = IntArray(matrix.width * matrix.height) { index ->
             if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
             else android.graphics.Color.WHITE
@@ -286,4 +328,16 @@ private fun InviteQrCode(code: String) {
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
         Image(image, "Family circle invite QR code", Modifier.size(184.dp))
     }
+}
+
+
+internal suspend fun removeMember(db: FirebaseFirestore, circle: String, uid: String) {
+    val doc = db.collection("findnextCircles").document(circle)
+    db.batch()
+        .delete(db.collection("findnextMemberships").document(uid))
+        .delete(doc.collection("members").document(uid))
+        .delete(doc.collection("locations").document(uid))
+        .delete(doc.collection("signals").document(uid))
+        .set(doc.collection("removed").document(uid), mapOf("at" to com.google.firebase.firestore.FieldValue.serverTimestamp()))
+        .commit().await()
 }

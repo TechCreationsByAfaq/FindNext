@@ -1,0 +1,7 @@
+<resources>
+    <style name="FindNextLaunch" parent="FindNextLaunchBase">
+        <item name="android:windowSplashScreenBackground">@color/launch_sky</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_logo</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

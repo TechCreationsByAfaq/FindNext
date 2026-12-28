@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -34,13 +35,16 @@ import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.mapbox.common.MapboxOptions
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.MapInitOptions
 import com.mapbox.maps.MapView
+import kotlinx.coroutines.delay
+import com.mapbox.maps.plugin.scalebar.scalebar
 import com.mapbox.maps.Style
 import com.mapbox.maps.plugin.annotation.annotations
-import com.mapbox.maps.plugin.annotation.generated.CircleAnnotation
-import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationManager
-import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
-import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.createPointAnnotationManager
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -54,22 +58,41 @@ internal fun rememberMapboxToken(): String? {
     fun currentToken() = config.getString(parameter).trim().takeIf { it.startsWith("pk.") && it.length > 3 }
 
     var token by remember { mutableStateOf(currentToken()) }
+    var pending by remember { mutableStateOf(token == null) }
     LaunchedEffect(config) {
         try {
+            // Keep observing activation even if the first network fetch is slow.
             config.fetchAndActivate().await()
-            token = currentToken()
+            if (token == null) token = currentToken()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Keep the last activated token or the offline map.
+            // Use the activated token or the fallback for this screen.
+        } finally {
+            pending = false
         }
     }
-    return token
+    LaunchedEffect(pending) {
+        if (pending) {
+            delay(10000L)
+            pending = false
+        }
+    }
+    return if (pending) MAP_PENDING else token
 }
 
-private enum class Accuracy { None, Approximate, Precise }
+internal const val MAP_PENDING = "loading"
 
-private fun locationAccuracy(context: Context): Accuracy = when {
+@Composable
+internal fun LoadingMap(modifier: Modifier) {
+    Box(modifier.background(Color(0xFFDEEBF7)), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+    }
+}
+
+internal enum class Accuracy { None, Approximate, Precise }
+
+internal fun locationAccuracy(context: Context): Accuracy = when {
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED -> Accuracy.Precise
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
@@ -83,7 +106,7 @@ private data class LocationFix(val point: Point, val accuracy: Accuracy, val req
 }
 
 @Composable
-internal fun UserLocationMap(token: String?, modifier: Modifier, onFix: (Spot) -> Unit) {
+internal fun UserLocationMap(token: String?, modifier: Modifier, dashboardProfile:Profile?=null, familyPins:Map<Point,Profile> = emptyMap(), onFix: (Spot) -> Unit = {}) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var accuracy by remember { mutableStateOf(locationAccuracy(context)) }
@@ -96,6 +119,15 @@ internal fun UserLocationMap(token: String?, modifier: Modifier, onFix: (Spot) -
         requestId++
     }
 
+    var asked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit){
+        val prefs=context.getSharedPreferences("findnext",Context.MODE_PRIVATE)
+        if(dashboardProfile!=null && !asked && accuracy==Accuracy.None && !prefs.getBoolean("askedOnMap",false)){
+            prefs.edit().putBoolean("askedOnMap",true).apply()
+            asked=true
+            permissions.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+    }
     LaunchedEffect(lifecycle, requestId) {
         var lastCompletedAccuracy: Accuracy? = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -125,22 +157,41 @@ internal fun UserLocationMap(token: String?, modifier: Modifier, onFix: (Spot) -
 
     Box(modifier) {
         val currentFix = fix
+        val first = familyPins.keys.firstOrNull()
+        var initialWait by remember { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            delay(3000)
+            initialWait = false
+        }
+        val waitingForFix = initialWait && currentFix == null && accuracy != Accuracy.None && !locationUnavailable
+        val showMap = currentFix != null || (dashboardProfile != null && (!waitingForFix || first != null))
+        if (showMap) {
+            when (token) {
+                MAP_PENDING -> LoadingMap(Modifier.matchParentSize())
+                null -> {
+                    val center = currentFix?.point ?: first
+                    val label = if (currentFix == null) "" else dashboardProfile?.name ?: "My location"
+                    StreetMap(Spot(label, center?.latitude() ?: 20.0, center?.longitude() ?: 0.0),
+                        pins = familyPins, initialZoom = if (center == null) 3.0 else 16.0,
+                        recenter = currentFix?.requestId ?: 0)
+                }
+                else -> LocationBasemap(token, currentFix, Modifier.matchParentSize(), familyPins,
+                    ownLabel = dashboardProfile?.name ?: "You")
+            }
+        }
         if (currentFix != null && accuracy != Accuracy.None) {
             val spot = Spot("My location", currentFix.point.latitude(), currentFix.point.longitude())
             LaunchedEffect(spot) { onFix(spot) }
-            if (token != null) LocationBasemap(token, currentFix, Modifier.matchParentSize())
-            else StreetMap(spot)
-            Box(Modifier.align(Alignment.TopEnd).padding(top = 70.dp, end = 14.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(bottom = 24.dp, end = 10.dp)) {
                 RoundIcon(Icons.Rounded.MyLocation, "Refresh and center on my location") {
                     if (!searching) requestId++
                 }
             }
         } else {
-            Column(Modifier.align(Alignment.Center).padding(24.dp),
+            Column(Modifier.align(Alignment.BottomCenter).padding(14.dp).background(androidx.compose.ui.graphics.Color.White,CardShape).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 when {
                     accuracy == Accuracy.None -> {
-                        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.onboard_map), null, Modifier.fillMaxWidth().heightIn(max = 180.dp))
                         Caption("Allow location to show yourself on the map.")
                         TextButton(onClick = {
                             permissions.launch(arrayOf(
@@ -177,7 +228,7 @@ internal fun UserLocationMap(token: String?, modifier: Modifier, onFix: (Spot) -
 
 internal suspend fun preciseFix(context: Context) = currentLocation(context, Accuracy.Precise)
 
-private suspend fun currentLocation(context: Context, accuracy: Accuracy): Location? {
+internal suspend fun currentLocation(context: Context, accuracy: Accuracy): Location? {
     val manager = context.getSystemService(LocationManager::class.java)
     val providers = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
@@ -210,44 +261,157 @@ private suspend fun requestLocation(
     }
 }
 
-private class LocationMarker {
-    private var manager: CircleAnnotationManager? = null
-    private var marker: CircleAnnotation? = null
-    private var lastFix: LocationFix? = null
+@Composable
+private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, pins:Map<Point,Profile>, previewCenter:Point?=null, ownLabel:String="You") {
+    key(token) {
 
-    fun update(view: MapView, fix: LocationFix) {
-        if (fix == lastFix) return
-        lastFix = fix
-        val annotations = manager ?: view.annotations.createCircleAnnotationManager().also { manager = it }
-        val currentMarker = marker
-        if (currentMarker == null) {
-            marker = annotations.create(
-                CircleAnnotationOptions().withPoint(fix.point)
-                    .withCircleRadius(9.0).withCircleColor("#2164DB")
-                    .withCircleStrokeWidth(3.0).withCircleStrokeColor("#FFFFFF")
-            )
+        val context=LocalContext.current
+        val points = (pins.keys.toList() + listOfNotNull(fix?.point)).distinct()
+        val startCamera = fix?.camera() ?: CameraOptions.Builder()
+            .center(previewCenter ?: points.firstOrNull() ?: Point.fromLngLat(0.0,20.0))
+            .zoom(if (previewCenter != null || points.isNotEmpty()) 14.0 else 2.0).build()
+        var ready by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        if (failed) {
+            val center = fix?.point ?: previewCenter ?: points.firstOrNull()
+            Box(modifier) {
+                StreetMap(Spot(if (fix == null) "" else ownLabel, center?.latitude() ?: 20.0,
+                    center?.longitude() ?: 0.0), pins = pins,
+                    initialZoom = if (center == null) 3.0 else 14.0, recenter = fix?.requestId ?: 0)
+            }
         } else {
-            currentMarker.point = fix.point
-            annotations.update(currentMarker)
-            view.mapboxMap.setCamera(fix.camera())
+            val manager = remember { arrayOfNulls<PointAnnotationManager>(1) }
+            val view=remember {
+                MapboxOptions.accessToken=token
+                MapView(context, MapInitOptions(context, cameraOptions = startCamera,
+                    textureView = true, styleUri = Style.MAPBOX_STREETS)).apply {
+                    scalebar.enabled=false
+                    setOnTouchListener { v, e ->
+                        v.parent?.requestDisallowInterceptTouchEvent(e.actionMasked!=android.view.MotionEvent.ACTION_UP && e.actionMasked!=android.view.MotionEvent.ACTION_CANCEL)
+                        false
+                    }
+                }
+            }
+            DisposableEffect(view) {
+                var styled = false
+                val style = view.mapboxMap.subscribeStyleLoaded { styled = true }
+                val frame = view.mapboxMap.subscribeRenderFrameFinished {
+                    if (styled && !ready) ready = true
+                }
+                val loaded = view.mapboxMap.subscribeMapLoaded { ready = true }
+                onDispose {
+                    style.cancel()
+                    frame.cancel()
+                    loaded.cancel()
+                }
+            }
+            LaunchedEffect(view, ready) {
+                if (!ready) {
+                    delay(20000)
+                    failed = !ready
+                }
+            }
+            val pad = with(androidx.compose.ui.platform.LocalDensity.current) { 42.dp.toPx().toDouble() }
+            var recenter by remember { mutableIntStateOf(0) }
+            Box(modifier) {
+                AndroidView(factory={view},modifier=Modifier.matchParentSize())
+                if (!ready) LoadingMap(Modifier.matchParentSize())
+                if (previewCenter == null && pins.isNotEmpty() && fix == null) {
+                    Box(Modifier.align(Alignment.BottomEnd).padding(end=10.dp,bottom=24.dp)) {
+                        RoundIcon(Icons.Rounded.MyLocation, "Center on shared location") { recenter++ }
+                    }
+                }
+            }
+            LaunchedEffect(view,fix,previewCenter,points,recenter) {
+                if (view.width == 0 || view.height == 0) {
+                    while (view.width == 0 || view.height == 0) withFrameNanos { }
+                }
+                val camera = if (points.size > 1) {
+                    view.mapboxMap.cameraForCoordinates(points,com.mapbox.maps.EdgeInsets(pad,pad,pad,pad),0.0,0.0)
+                } else startCamera
+                view.mapboxMap.setCamera(camera)
+            }
+            LaunchedEffect(view,fix,pins,ownLabel) {
+                val layer=manager[0] ?: view.annotations.createPointAnnotationManager().also {
+                    manager[0]=it
+                    it.iconAllowOverlap=true
+                    it.iconIgnorePlacement=true
+                    it.addClickListener { marker ->
+                        marker.getData()?.asString?.let { label ->
+                            android.widget.Toast.makeText(context,label,android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        true
+                    }
+                }
+                layer.deleteAll()
+                fun add(point:Point,label:String) {
+                    layer.create(PointAnnotationOptions().withPoint(point).withIconImage(memberMarker(context,label))
+                        .withData(com.google.gson.JsonPrimitive(label)))
+                }
+                fix?.let { add(it.point,ownLabel) }
+                pins.forEach { (point,person)->add(point,person.name) }
+            }
         }
     }
 }
 
 @Composable
-private fun LocationBasemap(token: String, fix: LocationFix, modifier: Modifier) {
-    key(token) {
-        val marker = remember { LocationMarker() }
-        AndroidView(
-            modifier = modifier,
-            factory = { context ->
-                MapboxOptions.accessToken = token
-                MapView(context).apply {
-                    mapboxMap.setCamera(fix.camera())
-                    mapboxMap.loadStyle(Style.MAPBOX_STREETS)
-                }
-            },
-            update = { marker.update(it, fix) }
-        )
+internal fun MapboxReport(token:String, point:Point, name:String) {
+    if (token == MAP_PENDING) LoadingMap(Modifier.fillMaxSize())
+    else LocationBasemap(token,null,Modifier.fillMaxSize(),mapOf(point to Profile(name,"",0,null)))
+}
+@Composable
+internal fun ProfileMapPreview() {
+    val context = LocalContext.current
+    val configured = remember {
+        com.google.firebase.FirebaseApp.getApps(context).any {
+            it.name == com.google.firebase.FirebaseApp.DEFAULT_APP_NAME
+        }
     }
+    val token = if (configured) rememberMapboxToken() else null
+    val sample = remember { Point.fromLngLat(73.0551, 33.7294) }
+    var center by remember { mutableStateOf<Point?>(null) }
+    LaunchedEffect(context) {
+        val accuracy = locationAccuracy(context)
+        val location = if (accuracy == Accuracy.None) null else withTimeoutOrNull(2500L) {
+            currentLocation(context, accuracy)
+        }
+        center = location?.let { Point.fromLngLat(it.longitude, it.latitude) } ?: sample
+    }
+    val target = center
+    when {
+        target == null || token == MAP_PENDING -> Box(Modifier.fillMaxSize().background(Color(0xFFDEEBF7)))
+        token != null -> LocationBasemap(token, null, Modifier.fillMaxSize(), emptyMap(), previewCenter = target)
+        else -> StreetMap(Spot("", target.latitude(), target.longitude()), initialZoom = 14.0)
+    }
+}
+
+private fun memberMarker(context:Context, label:String): android.graphics.Bitmap {
+    val scale=context.resources.displayMetrics.density
+    val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign=android.graphics.Paint.Align.CENTER
+        typeface=android.graphics.Typeface.DEFAULT_BOLD
+        textSize=12f
+    }
+    val lines=label.replace('\n',' ').trim()
+    val display=android.text.TextUtils.ellipsize(lines,android.text.TextPaint(paint),120f,android.text.TextUtils.TruncateAt.END).toString()
+    val width=(paint.measureText(display)+28f).coerceIn(84f,152f)
+    val bitmap=android.graphics.Bitmap.createBitmap((width*scale).toInt(),(112*scale).toInt(),android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.density=context.resources.displayMetrics.densityDpi
+    val canvas=android.graphics.Canvas(bitmap)
+    canvas.scale(scale,scale)
+    val x=width/2
+    paint.color=0x352168C7
+    canvas.drawCircle(x,56f,34f,paint)
+    paint.color=android.graphics.Color.WHITE
+    canvas.drawCircle(x,56f,21f,paint)
+    paint.color=0xFF2168C7.toInt()
+    canvas.drawCircle(x,56f,18f,paint)
+    paint.color=0xFF142B49.toInt()
+    canvas.drawRoundRect(1f,81f,width-1f,108f,14f,14f,paint)
+    paint.color=android.graphics.Color.WHITE
+    canvas.drawText(display,x,99f,paint)
+    paint.textSize=18f
+    canvas.drawText(lines.take(1).uppercase(),x,62f,paint)
+    return bitmap
 }

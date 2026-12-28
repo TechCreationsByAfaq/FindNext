@@ -12,3 +12,6 @@ build/
 .kotlin/
 hs_err_pid*.log
 *.hprof
+
+/app/google-services.json
+/app/build-firebase/
