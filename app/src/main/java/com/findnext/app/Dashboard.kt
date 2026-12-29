@@ -220,7 +220,7 @@ internal enum class FamilyPage { Family, Circle }
     }
     if(tab!=Tab.Explore && tab!=Tab.Places){
         SafetyFlow(tab,choose,profile,circle,user?.uid,token,locations,active!=null,stopping,status,
-            { if(!it) LiveSharing.stop(context) },::refreshReports,edit,error,::requestFamily)
+            { if(!it) LiveSharing.stop(context) },::refreshReports,edit,error,::requestFamily) { panel = Panel.SETTINGS }
         return
     }
     AppWindow(if(tab==Tab.Places) Tab.Explore else tab,choose){

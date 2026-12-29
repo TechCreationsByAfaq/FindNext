@@ -31,6 +31,7 @@ internal val Line = Color(0xFFE2EAF4)
 @Composable
 internal fun PageFrame(title: String, hint: String = "", back: (() -> Unit)? = null,
                        onTitleClick: (() -> Unit)? = null,
+                       onSettings: (() -> Unit)? = null,
                        content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         val gap = if(maxHeight < 665.dp) 10.dp else 14.dp
@@ -40,12 +41,21 @@ internal fun PageFrame(title: String, hint: String = "", back: (() -> Unit)? = n
                 if (back != null) IconButton(onClick = back, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Outlined.ChevronLeft, "Back", Modifier.size(30.dp), tint = Blue)
                 }
-                Text(title, modifier = if (onTitleClick == null) Modifier else Modifier
+                Text(title, modifier = if (onSettings != null) Modifier.weight(1f) else if (onTitleClick == null) Modifier else Modifier
                     .weight(1f).heightIn(min = 48.dp).clickable(
                         role = androidx.compose.ui.semantics.Role.Button,
                         onClickLabel = "Open my family profile", onClick = onTitleClick
                     ).wrapContentHeight(), color = Navy, fontWeight = FontWeight.Bold,
                     fontSize = if (back == null) 28.sp else 24.sp, lineHeight = 31.sp)
+                if (onSettings != null) {
+                    IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
+                        Box(Modifier.size(40.dp).background(Mist, CircleShape)
+                            .border(1.dp, Blue.copy(alpha = 0.16f), CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Settings, "Settings", Modifier.size(25.dp), tint = Blue)
+                        }
+                    }
+                }
             }
             if (hint.isNotEmpty()) Note(hint)
             content()

@@ -43,7 +43,7 @@ private enum class Route {
 internal fun SafetyFlow(tab: Tab, chooseTab: (Tab) -> Unit, profile: Profile, circle: CircleState,
     uid: String?, token: String?, locations: FamilyLocations, sharing: Boolean, revoking: Boolean,
     sharingStatus: String?, changeSharing: (Boolean) -> Unit, refresh: suspend () -> Unit,
-    edit: () -> Unit, sessionError: String?, requestFamily: () -> Unit) {
+    edit: () -> Unit, sessionError: String?, requestFamily: () -> Unit, openSettings: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("findnext", android.content.Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -172,6 +172,7 @@ internal fun SafetyFlow(tab: Tab, chooseTab: (Tab) -> Unit, profile: Profile, ci
                         val map = route == Route.Map
                         PageFrame(if (map) "Family Safety" else family,
                             if (map) "" else "Your private family circle", if (map) null else ::back,
+                            onSettings = if (map) openSettings else null,
                             onTitleClick = if (map) null else ({ go(Route.Self) })) {
                             Tile(family, "$summary · Private circle", Icons.Outlined.People, tinted = !map, highlighted = map,
                                 click = { go(if (map) Route.Circle else Route.Self) })
@@ -211,9 +212,6 @@ internal fun SafetyFlow(tab: Tab, chooseTab: (Tab) -> Unit, profile: Profile, ci
                         Tile(profile.name, if (sharing) "Location sharing on" else "Location sharing off",
                             initial = profile.initial, active = sharing, click = edit)
                         FamilyMap(token, profile, sharing, others, devices, 294)
-                        Heading("Location")
-                        Tile("Current location", if (sharing) "Available while sharing is on" else "Private to you", Icons.Outlined.LocationOn)
-                        Spacer(Modifier.weight(1f))
                         Action("Manage Location Sharing", outline = true) { go(Route.Sharing) }
                         if (others.isNotEmpty()) Heading("Family members")
                         others.forEach { person ->
