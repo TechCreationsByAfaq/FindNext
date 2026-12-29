@@ -23,8 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -176,7 +174,9 @@ internal fun SafetyFlow(tab: Tab, chooseTab: (Tab) -> Unit, profile: Profile, ci
                             onTitleClick = if (map) null else ({ go(Route.Self) })) {
                             Tile(family, "$summary · Private circle", Icons.Outlined.People, tinted = !map, highlighted = map,
                                 click = { go(if (map) Route.Circle else Route.Self) })
-                            if (map) FamilyMap(token, profile, sharing, others, devices,if(others.isEmpty()) 240 else 216)
+                            if (map) FamilyMap(token, profile, sharing, others, devices, if (others.isEmpty()) 240 else 216) { id ->
+                                if (id == null) go(Route.Self) else openMember(id)
+                            }
                             Heading(if (map) "Family members" else "Members")
                             PeopleGrid(profile, others, devices.keys, sharing, { go(Route.Self) }, ::openMember, ::invite)
                             if (circle.closing) Note("This circle is being deleted. Sharing and invitations are disabled.")
@@ -251,11 +251,7 @@ internal fun SafetyFlow(tab: Tab, chooseTab: (Tab) -> Unit, profile: Profile, ci
                                     Note("Invite code", true)
                                     Text(id, Modifier.fillMaxWidth(), color = Blue, fontSize = 21.sp,
                                         fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                                    Action("Copy Invite Code", outline = true, icon = Icons.Outlined.ContentCopy) {
-                                        context.getSystemService(ClipboardManager::class.java)
-                                            .setPrimaryClip(ClipData.newPlainText("NearTrack invite", id))
-                                        message = "Invite code copied."
-                                    }
+                                    CopyInviteCode(id)
                                     Action("Share Invite Code", icon = Icons.Outlined.Share) {
                                         val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
                                             .putExtra(Intent.EXTRA_TEXT, "Join my family in NearTrack. Open Join Family and enter this code:\n$id")

@@ -1,5 +1,10 @@
 package com.findnext.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +77,33 @@ internal fun Note(value: String, center: Boolean = false, color: Color = InkLigh
 @Composable
 internal fun Heading(value: String) {
     Text(value, color = Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+internal fun CopyInviteCode(code: String, compact: Boolean = false) {
+    val context = LocalContext.current
+    var copied by rememberSaveable(code) { mutableStateOf(false) }
+    val tint = if (copied) Green else Blue
+    TextButton(
+        onClick = {
+            context.getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("NearTrack invite code", code))
+            copied = true
+        },
+        modifier = (if (compact) Modifier else Modifier.fillMaxWidth().heightIn(min = 52.dp))
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(16.dp),
+        border = if (compact) null else BorderStroke(1.dp, if (copied) Green else Color(0xFFB7D6FF)),
+        colors = ButtonDefaults.textButtonColors(contentColor = tint, containerColor = when {
+            copied -> Color(0xFFE6F8EF)
+            compact -> Color.Transparent
+            else -> Color.White
+        })
+    ) {
+        Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(if (copied) "Copied" else if (compact) "Copy code" else "Copy Invite Code", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable
@@ -179,8 +211,54 @@ internal fun SharingBadge(sharing: Boolean) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 internal fun FamilyMap(token: String?, profile: Profile, sharing: Boolean, others: List<CircleMember>,
-                       devices: Map<String, FamilyLocation>, height: Int = 240) {
+                       devices: Map<String, FamilyLocation>, height: Int = 240,
+                       openProfile: ((String?) -> Unit)? = null) {
+    // Keep the selected identities stable as incoming reports move the pins.
+    var selected by remember { mutableStateOf<List<String?>>(emptyList()) }
+    val visible = selected.filter { id -> id == null || others.any { it.uid == id } }
+    if (visible.isNotEmpty() && openProfile != null) {
+        ModalBottomSheet(onDismissRequest = { selected = emptyList() },
+            containerColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (visible.size > 1) Heading("People at this location")
+                visible.forEach { id ->
+                    val self = id == null
+                    val name = if (self) profile.name + " (You)" else others.first { it.uid == id }.name
+                    val report = id?.let { devices[it] }
+                    val active = if (self) sharing else report != null
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(56.dp).background(Mist, CircleShape), contentAlignment = Alignment.Center) {
+                            Text(name.take(1).uppercase(), color = Blue, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(name, color = Navy, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                            Text(when {
+                                active -> "Location sharing on"
+                                self -> "Location sharing off"
+                                else -> "Location unavailable"
+                            }, color = if (active) Green else InkLight, fontSize = 14.sp)
+                        }
+                    }
+                    if (report != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Outlined.Schedule, null, tint = Blue)
+                            Text("Updated " + report.updateLabel(), color = InkLight, fontSize = 15.sp)
+                        }
+                    }
+                    Action(if (self) "View my profile" else "View profile") {
+                        selected = emptyList()
+                        openProfile(id)
+                    }
+                }
+            }
+        }
+    }
     val pins = others.mapNotNull { person ->
         devices[person.uid]?.point?.let { it to Profile(person.name, person.role, 0, null) }
     }.groupBy({ it.first }, { it.second }).mapValues { (_, people) ->
@@ -190,7 +268,13 @@ internal fun FamilyMap(token: String?, profile: Profile, sharing: Boolean, other
       val mapHeight=(maxWidth * (height / 350f)).coerceIn(174.dp,height.dp)
       Box(Modifier.fillMaxWidth().height(mapHeight).previewClip()) {
         UserLocationMap(token, Modifier.matchParentSize(),
-            dashboardProfile = profile.copy(name = profile.name + " (You)"), familyPins = pins)
+            dashboardProfile = profile.copy(name = profile.name + " (You)"), familyPins = pins,
+            onPerson = if (openProfile == null) null else { point, includeSelf ->
+                selected = buildList<String?> {
+                    if (includeSelf) add(null)
+                    others.filter { devices[it.uid]?.point == point }.forEach { add(it.uid) }
+                }
+            })
         SharingBadge(sharing)
       }
     }

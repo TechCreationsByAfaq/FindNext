@@ -1,7 +1,5 @@
 package com.findnext.app
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -239,11 +237,7 @@ internal fun FamilyAccountContent(
                     inviteCodeFrom(code)?.let { InviteQrCode(it) }
                     Caption("Show the QR code or share the invite code with someone you want to join.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            context.getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("NearTrack invite code", code))
-                            feedback = "Invite code copied."
-                        }) { Text("Copy code") }
+                        CopyInviteCode(code, compact = true)
                         TextButton(onClick = {
                             val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
                                 .putExtra(Intent.EXTRA_TEXT, "Join my NearTrack circle with this code: $code")

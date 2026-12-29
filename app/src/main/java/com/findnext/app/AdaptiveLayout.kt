@@ -81,8 +81,8 @@ private fun BottomTabs(tab: Tab, choose: (Tab) -> Unit) {
 
 @Composable
 private fun NavItem(item: Tab, selected: Boolean, compact: Boolean, modifier: Modifier, choose: (Tab) -> Unit) {
-    val tint = if (selected) Color(0xFF2875C7) else Color(0xFF536477)
-    Column(modifier.heightIn(min = if (compact) 48.dp else 52.dp).clip(CircleShape)
+    val tint = if (selected) Color(0xFF096BCD) else Color(0xFF1B3050)
+    Column(modifier.heightIn(min = if (compact) 48.dp else 58.dp).clip(CircleShape)
         .background(if (selected) Color(0xFFE2EFFC) else Color.Transparent)
         .selectable(selected, role = Role.Tab) { choose(item) },
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -92,11 +92,11 @@ private fun NavItem(item: Tab, selected: Boolean, compact: Boolean, modifier: Mo
             Tab.Tracker -> R.drawable.ex_nav_2
             else -> R.drawable.ex_nav_3
         }
-        Icon(androidx.compose.ui.res.painterResource(icon), if (compact) item.label else null, Modifier.size(22.dp), tint = tint)
+        Icon(androidx.compose.ui.res.painterResource(icon), if (compact) item.label else null, Modifier.size(25.dp), tint = tint)
         if (!compact) {
             Spacer(Modifier.height(4.dp))
-            Text(item.label, color = tint, fontSize = 10.sp, lineHeight = 13.sp,
-                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(item.label, color = tint, fontSize = 11.sp, lineHeight = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center)
         }
     }
 }

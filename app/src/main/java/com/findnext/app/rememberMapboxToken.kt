@@ -41,6 +41,12 @@ import kotlinx.coroutines.delay
 import com.mapbox.maps.plugin.scalebar.scalebar
 import com.mapbox.maps.Style
 import com.mapbox.maps.plugin.annotation.annotations
+import com.mapbox.maps.plugin.annotation.generated.createPolygonAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.PolygonAnnotationOptions
+import com.mapbox.maps.plugin.annotation.generated.createCircleAnnotationManager
+import com.mapbox.maps.plugin.annotation.generated.CircleAnnotationOptions
+import com.mapbox.maps.plugin.gestures.gestures
+import kotlin.math.*
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
@@ -51,6 +57,17 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
+private var mapRetry by mutableIntStateOf(0)
+
+@Composable
+internal fun MapUnavailable(modifier: Modifier, retry: () -> Unit = {}) {
+    Column(modifier.background(Color(0xFFE4F0FF)), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Text("Mapbox is unavailable", color = Navy)
+        TextButton(onClick = { mapRetry++; retry() }) { Text("Retry") }
+    }
+}
+
 @Composable
 internal fun rememberMapboxToken(): String? {
     val config = remember { FirebaseRemoteConfig.getInstance() }
@@ -59,15 +76,16 @@ internal fun rememberMapboxToken(): String? {
 
     var token by remember { mutableStateOf(currentToken()) }
     var pending by remember { mutableStateOf(token == null) }
-    LaunchedEffect(config) {
+    LaunchedEffect(config, mapRetry) {
+        pending = token == null
         try {
             // Keep observing activation even if the first network fetch is slow.
             config.fetchAndActivate().await()
-            if (token == null) token = currentToken()
+            currentToken()?.let { token = it }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Use the activated token or the fallback for this screen.
+            // Keep the last activated Mapbox token.
         } finally {
             pending = false
         }
@@ -106,7 +124,7 @@ private data class LocationFix(val point: Point, val accuracy: Accuracy, val req
 }
 
 @Composable
-internal fun UserLocationMap(token: String?, modifier: Modifier, dashboardProfile:Profile?=null, familyPins:Map<Point,Profile> = emptyMap(), onFix: (Spot) -> Unit = {}) {
+internal fun UserLocationMap(token: String?, modifier: Modifier, dashboardProfile:Profile?=null, familyPins:Map<Point,Profile> = emptyMap(), onPerson: ((Point, Boolean) -> Unit)? = null, onFix: (Spot) -> Unit = {}) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var accuracy by remember { mutableStateOf(locationAccuracy(context)) }
@@ -157,6 +175,9 @@ internal fun UserLocationMap(token: String?, modifier: Modifier, dashboardProfil
 
     Box(modifier) {
         val currentFix = fix
+        val onMarker: ((Point) -> Unit)? = onPerson?.let { select ->
+            { point -> select(point, point == currentFix?.point) }
+        }
         val first = familyPins.keys.firstOrNull()
         var initialWait by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
@@ -168,15 +189,9 @@ internal fun UserLocationMap(token: String?, modifier: Modifier, dashboardProfil
         if (showMap) {
             when (token) {
                 MAP_PENDING -> LoadingMap(Modifier.matchParentSize())
-                null -> {
-                    val center = currentFix?.point ?: first
-                    val label = if (currentFix == null) "" else dashboardProfile?.name ?: "My location"
-                    StreetMap(Spot(label, center?.latitude() ?: 20.0, center?.longitude() ?: 0.0),
-                        pins = familyPins, initialZoom = if (center == null) 3.0 else 16.0,
-                        recenter = currentFix?.requestId ?: 0)
-                }
+                null -> MapUnavailable(Modifier.matchParentSize())
                 else -> LocationBasemap(token, currentFix, Modifier.matchParentSize(), familyPins,
-                    ownLabel = dashboardProfile?.name ?: "You")
+                    ownLabel = dashboardProfile?.name ?: "You", onMarker = onMarker)
             }
         }
         if (currentFix != null && accuracy != Accuracy.None) {
@@ -262,7 +277,32 @@ private suspend fun requestLocation(
 }
 
 @Composable
-private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, pins:Map<Point,Profile>, previewCenter:Point?=null, ownLabel:String="You") {
+internal fun AreaMap(token: String?, spot: Spot, radius: Int, select: (Spot) -> Unit) {
+    when (token) {
+        null -> MapUnavailable(Modifier.fillMaxSize())
+        MAP_PENDING -> LoadingMap(Modifier.fillMaxSize())
+        else -> LocationBasemap(token, null, Modifier.fillMaxSize(), emptyMap(),
+            previewCenter = Point.fromLngLat(spot.lon, spot.lat), radius = radius, select = select)
+    }
+}
+
+// Close a geodesic ring around the chosen center. Keep adjacent longitudes continuous.
+private fun areaRing(center: Point, meters: Int): List<Point> {
+    val lat = Math.toRadians(center.latitude())
+    val distance = meters / 6371008.8
+    val points = (0 until 96).map { i ->
+        val bearing = i * PI / 48
+        val y = asin((sin(lat) * cos(distance) + cos(lat) * sin(distance) * cos(bearing)).coerceIn(-1.0, 1.0))
+        val x = atan2(sin(bearing) * sin(distance) * cos(lat), cos(distance) - sin(lat) * sin(y))
+        Point.fromLngLat(center.longitude() + Math.toDegrees(x), Math.toDegrees(y))
+    }
+    return points + points.first()
+}
+
+@Composable
+private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, pins:Map<Point,Profile>, previewCenter:Point?=null, ownLabel:String="You", onMarker: ((Point) -> Unit)? = null,
+    radius: Int? = null, select: ((Spot) -> Unit)? = null) {
+    val handleMarker by rememberUpdatedState(onMarker)
     key(token) {
 
         val context=LocalContext.current
@@ -273,12 +313,7 @@ private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, p
         var ready by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         if (failed) {
-            val center = fix?.point ?: previewCenter ?: points.firstOrNull()
-            Box(modifier) {
-                StreetMap(Spot(if (fix == null) "" else ownLabel, center?.latitude() ?: 20.0,
-                    center?.longitude() ?: 0.0), pins = pins,
-                    initialZoom = if (center == null) 3.0 else 14.0, recenter = fix?.requestId ?: 0)
-            }
+            MapUnavailable(modifier) { failed = false }
         } else {
             val manager = remember { arrayOfNulls<PointAnnotationManager>(1) }
             val view=remember {
@@ -322,7 +357,37 @@ private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, p
                     }
                 }
             }
+            if (radius != null && previewCenter != null) {
+                val onSelect by rememberUpdatedState(select)
+                DisposableEffect(view) {
+                    view.gestures.rotateEnabled = false
+                    view.gestures.pitchEnabled = false
+                    val tap = com.mapbox.maps.plugin.gestures.OnMapClickListener { point ->
+                        onSelect?.invoke(Spot("", point.latitude(), point.longitude()))
+                        true
+                    }
+                    view.gestures.addOnMapClickListener(tap)
+                    onDispose { view.gestures.removeOnMapClickListener(tap) }
+                }
+                if (ready) {
+                    val polygons = remember(view) { view.annotations.createPolygonAnnotationManager() }
+                    val dots = remember(view) { view.annotations.createCircleAnnotationManager() }
+                    LaunchedEffect(view, previewCenter, radius) {
+                        polygons.deleteAll()
+                        dots.deleteAll()
+                        polygons.create(PolygonAnnotationOptions().withPoints(listOf(areaRing(previewCenter, radius)))
+                            .withFillColor("#1375DE").withFillOpacity(0.28).withFillOutlineColor("#095BBC"))
+                        dots.create(CircleAnnotationOptions().withPoint(previewCenter).withCircleColor("#096BCD")
+                            .withCircleRadius(8.0).withCircleStrokeWidth(3.0).withCircleStrokeColor("#FFFFFF"))
+                        val inset = view.height * .14
+                        val camera = view.mapboxMap.cameraForCoordinates(areaRing(previewCenter, maxOf(350, radius)),
+                            com.mapbox.maps.EdgeInsets(inset, inset, inset, inset), 0.0, 0.0)
+                        view.mapboxMap.setCamera(camera)
+                    }
+                }
+            }
             LaunchedEffect(view,fix,previewCenter,points,recenter) {
+                if (radius != null) return@LaunchedEffect
                 if (view.width == 0 || view.height == 0) {
                     while (view.width == 0 || view.height == 0) withFrameNanos { }
                 }
@@ -337,7 +402,9 @@ private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, p
                     it.iconAllowOverlap=true
                     it.iconIgnorePlacement=true
                     it.addClickListener { marker ->
-                        marker.getData()?.asString?.let { label ->
+                        val handler = handleMarker
+                        if (handler != null) handler(marker.point)
+                        else marker.getData()?.asString?.let { label ->
                             android.widget.Toast.makeText(context,label,android.widget.Toast.LENGTH_SHORT).show()
                         }
                         true
@@ -356,8 +423,9 @@ private fun LocationBasemap(token:String, fix:LocationFix?, modifier:Modifier, p
 }
 
 @Composable
-internal fun MapboxReport(token:String, point:Point, name:String) {
-    if (token == MAP_PENDING) LoadingMap(Modifier.fillMaxSize())
+internal fun MapboxReport(token:String?, point:Point, name:String) {
+    if (token == null) MapUnavailable(Modifier.fillMaxSize())
+    else if (token == MAP_PENDING) LoadingMap(Modifier.fillMaxSize())
     else LocationBasemap(token,null,Modifier.fillMaxSize(),mapOf(point to Profile(name,"",0,null)))
 }
 @Composable
@@ -382,7 +450,7 @@ internal fun ProfileMapPreview() {
     when {
         target == null || token == MAP_PENDING -> Box(Modifier.fillMaxSize().background(Color(0xFFDEEBF7)))
         token != null -> LocationBasemap(token, null, Modifier.fillMaxSize(), emptyMap(), previewCenter = target)
-        else -> StreetMap(Spot("", target.latitude(), target.longitude()), initialZoom = 14.0)
+        else -> MapUnavailable(Modifier.fillMaxSize())
     }
 }
 

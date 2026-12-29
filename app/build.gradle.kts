@@ -36,7 +36,6 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 if (originalFirebase) apply(plugin = "com.google.gms.google-services")
 dependencies {
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     testImplementation("junit:junit:4.13.2")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

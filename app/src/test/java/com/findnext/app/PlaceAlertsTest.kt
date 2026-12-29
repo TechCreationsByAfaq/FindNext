@@ -27,4 +27,21 @@ class PlaceAlertsTest {
         assertSame(arrived, arrived.transition(false, 90))
         assertEquals(arrived.copy(arrived = false, time = 300), arrived.transition(false, 300))
     }
+    @Test fun onlyMatchingEnabledAreasProduceArrivalAndDepartureMessages() {
+        val home = pin.copy(enabled = true)
+        val other = home.copy(id = "school", name = "School")
+        val disabled = pin.copy(id = "off")
+        val hits = listOf(home.id, home.id, disabled.id, "removed")
+        val arrival = areaChanges(listOf(home, other, disabled), hits, true, 100).single()
+        assertEquals("Arrived at Home", arrival.alertText())
+        assertTrue(areaChanges(listOf(arrival), hits, true, 101).isEmpty())
+        val exit = areaChanges(listOf(arrival), hits, false, 102).single()
+        assertEquals("Left Home", exit.alertText())
+        assertEquals("Arrived at Home", areaChanges(listOf(exit), hits, true, 103).single().alertText())
+    }
+    @Test fun radiusLimitsMatchTheEditor() {
+        assertNull(parsePin("Home", "24,67", 149))
+        assertNotNull(parsePin("Home", "24,67", 1000))
+        assertNull(parsePin("Home", "24,67", 1001))
+    }
 }

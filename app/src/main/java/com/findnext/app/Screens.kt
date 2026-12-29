@@ -142,15 +142,6 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable internal fun OpenMap(label: String, uri: String) {
-    val context = LocalContext.current
-    Primary(label) {
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }
-        catch (_: android.content.ActivityNotFoundException) {
-            android.widget.Toast.makeText(context, "Install a maps app first", android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-}
 @Composable internal fun SavedPlaces(show: (Spot) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -185,8 +176,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 if (missing) {
-                    Caption("Address unavailable. Try another address or an external map.")
-                    OpenMap("Open maps", "geo:0,0?q=" + Uri.encode(place))
+                    Caption("Address unavailable. Try a more specific address or coordinates.")
                 }
             }
             TextButton({ save(places - place) }) { Text("Remove") }

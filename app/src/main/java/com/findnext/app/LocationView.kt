@@ -1,8 +1,6 @@
 package com.findnext.app
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,15 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.MapView
-import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.CustomZoomButtonsController
-import java.io.File
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.MapInitOptions
@@ -44,79 +33,6 @@ import android.location.Geocoder
 
 internal data class Spot(val title: String, val lat: Double, val lon: Double)
 internal fun Pin.spot() = Spot(name, lat, lon)
-
-@Composable internal fun StreetMap(spot: Spot, picker: Boolean = false, pins:Map<com.mapbox.geojson.Point,Profile> = emptyMap(), initialZoom:Double?=null, recenter:Int=0, ready: (MapView) -> Unit = {}) {
-    val context = LocalContext.current
-    val map = remember(context) {
-        Configuration.getInstance().apply {
-            userAgentValue = "NearTrack/1.2 (${context.packageName})"
-            osmdroidBasePath = File(context.cacheDir, "atlas")
-            osmdroidTileCache = File(osmdroidBasePath, "tiles")
-            expirationExtendedDuration = 604800000L
-        }
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(initialZoom ?: if (spot.title.isBlank() && pins.isEmpty()) 3.0 else 16.0)
-            controller.setCenter(GeoPoint(spot.lat, spot.lon))
-            if (picker) {
-                val camera = controller
-                overlays.add(MapEventsOverlay(object : MapEventsReceiver {
-                    override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
-                        camera.setCenter(p)
-                        return true
-                    }
-                    override fun longPressHelper(p: GeoPoint) = singleTapConfirmedHelper(p)
-                }))
-            }
-            setOnTouchListener { view, event ->
-                view.parent?.requestDisallowInterceptTouchEvent(event.actionMasked!=android.view.MotionEvent.ACTION_UP && event.actionMasked!=android.view.MotionEvent.ACTION_CANCEL)
-                false
-            }
-        }
-    }
-    LifecycleResumeEffect(map) {
-        map.onResume()
-        onPauseOrDispose { map.onPause() }
-    }
-    DisposableEffect(map) { onDispose { map.onDetach() } }
-    LaunchedEffect(spot, pins, picker, initialZoom, recenter) {
-        if (!picker) {
-            initialZoom?.let { map.controller.setZoom(it) }
-            val points = pins.keys.map { GeoPoint(it.latitude(), it.longitude()) }.toMutableList()
-            if (spot.title.isNotBlank()) points.add(GeoPoint(spot.lat, spot.lon))
-            if (points.distinct().size > 1) {
-                while (map.width == 0 || map.height == 0) withFrameNanos { }
-                val pad = minOf((54 * context.resources.displayMetrics.density).toInt(), map.height / 3, map.width / 3)
-                map.zoomToBoundingBox(org.osmdroid.util.BoundingBox.fromGeoPoints(points), false, pad, 17.0, null)
-            } else map.controller.setCenter(GeoPoint(spot.lat, spot.lon))
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-        AndroidView(factory = { map.also(ready) }, modifier = Modifier.matchParentSize())
-        if(picker) Icon(Icons.Rounded.LocationOn,"Map pin",Modifier.align(Alignment.Center).offset(y=(-21).dp).size(44.dp),tint=Coral)
-        else LaunchedEffect(spot,pins,map){
-            map.overlays.removeAll { it is org.osmdroid.views.overlay.Marker }
-            fun marker(p:GeoPoint,label:String):org.osmdroid.views.overlay.Marker {
-                val pin=org.osmdroid.views.overlay.Marker(map)
-                pin.position=p
-                pin.title=label
-                pin.setAnchor(0.5f,1f)
-                map.overlays.add(pin)
-                return pin
-            }
-            val own=if(spot.title.isBlank()) null else marker(GeoPoint(spot.lat,spot.lon),spot.title)
-            pins.forEach{(point,person)-> marker(GeoPoint(point.latitude(),point.longitude()),person.name)}
-            own?.showInfoWindow()
-            map.invalidate()
-        }
-        Text("© OpenStreetMap contributors", Modifier.align(Alignment.BottomEnd)
-            .background(Color.White).clickable {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")))
-            }.padding(4.dp), fontSize = 11.sp, color = Navy)
-    }
-}
 
 @Suppress("DEPRECATION")
 internal suspend fun searchSpot(context: Context, input: String): Spot? = withContext(Dispatchers.IO) {
@@ -143,7 +59,6 @@ internal suspend fun searchSpot(context: Context, input: String): Spot? = withCo
     var moving by remember { mutableStateOf(false) }
     var failed by remember(token) { mutableStateOf(false) }
     var ready by remember(token, failed) { mutableStateOf(false) }
-    val fallback = token == null || failed
     fun moveTo(spot: Spot) {
         target = spot
         selected = spot
@@ -218,29 +133,8 @@ internal suspend fun searchSpot(context: Context, input: String): Spot? = withCo
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val initial = selected ?: Spot("", 0.0, 0.0)
             var zoom by remember(token, failed) { mutableStateOf<(Double) -> Unit>({}) }
-            if (fallback) {
-                var osm by remember { mutableStateOf<MapView?>(null) }
-                StreetMap(initial, true, initialZoom = if (selected == null) 2.0 else 16.0) { osm = it }
-                LaunchedEffect(osm, request) {
-                    val view = osm ?: return@LaunchedEffect
-                    zoom = { view.controller.setZoom(view.zoomLevelDouble + it) }
-                    if (request > 0) target?.let {
-                        view.controller.setZoom(16.0)
-                        view.controller.setCenter(GeoPoint(it.lat, it.lon))
-                    }
-                    ready = true
-                    var last = view.mapCenter
-                    while (isActive) {
-                        delay(100)
-                        val p = view.mapCenter
-                        if (p.latitude != last.latitude || p.longitude != last.longitude) {
-                            manual()
-                            selected = Spot("", p.latitude, p.longitude)
-                            last = p
-                        } else if (!view.isAnimating) moving = false
-                    }
-                }
-            } else if (token == MAP_PENDING) LoadingMap(Modifier.matchParentSize())
+            if (token == null || failed) MapUnavailable(Modifier.matchParentSize()) { failed = false }
+            else if (token == MAP_PENDING) LoadingMap(Modifier.matchParentSize())
             else {
                 val view = remember(token) {
                     com.mapbox.common.MapboxOptions.accessToken = requireNotNull(token)
@@ -322,8 +216,7 @@ internal suspend fun searchSpot(context: Context, input: String): Spot? = withCo
 
 @Composable internal fun ReportMap(token:String?,device:FamilyLocation,name:String,height:Int){
     Box(Modifier.fillMaxWidth().height(height.dp).previewClip()){
-        if(token!=null) MapboxReport(token,device.point,name)
-        else StreetMap(Spot(name,device.point.latitude(),device.point.longitude()))
+        MapboxReport(token,device.point,name)
         SharingBadge(true)
     }
 }

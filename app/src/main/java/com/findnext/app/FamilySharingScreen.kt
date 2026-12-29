@@ -129,7 +129,7 @@ internal fun SharingRole.badge() = when (this) {
                         if (admin && member.uid != uid && member.uid !in reports) {
                             TextButton({
                                 val message = "Hi ${member.name}, would you like to share your location with $family? " +
-                                    "In NearTrack, open Explore → Sharing Settings and choose how long to share."
+                                    "In NearTrack, open Map > Settings > Location Sharing and choose how long to share."
                                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
                                     .putExtra(Intent.EXTRA_TEXT, message)
                                 try { context.startActivity(Intent.createChooser(send, "Request sharing from ${member.name}")) }

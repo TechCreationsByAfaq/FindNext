@@ -64,10 +64,17 @@ internal fun placeHistory(context:Context):org.json.JSONArray {
     return runCatching { org.json.JSONArray(text) }.getOrElse { org.json.JSONArray() }
 }
 
-private fun recordTransition(context:Context, pin:Pin, inside:Boolean) {
+internal fun Pin.alertText() = if (arrived == true) "Arrived at $name" else "Left $name"
+
+internal fun areaChanges(active: List<Pin>, ids: List<String>, inside: Boolean, time: Long): List<Pin> =
+    active.filter { it.id in ids }.mapNotNull { pin ->
+        pin.transition(inside, time).takeUnless { it == pin }
+    }
+
+private fun recordTransition(context:Context, pin:Pin) {
     val old=placeHistory(context)
     val history=org.json.JSONArray()
-    history.put(JSONObject().put("message",if(inside)"Arrived at ${pin.name}" else "Left ${pin.name}")
+    history.put(JSONObject().put("message",pin.alertText())
         .put("time",pin.time).put("placeId",pin.id))
     repeat(minOf(29,old.length())) { history.put(old.get(it)) }
     context.getSharedPreferences(ALERTS,0).edit().putString("activity",history.toString()).apply()
@@ -129,18 +136,16 @@ class PlaceAlertReceiver : BroadcastReceiver() {
         }
         val ids = event.triggeringGeofences?.map { it.requestId } ?: return
         context.ensureChannel()
-        for (pin in active.filter { it.id in ids }) {
-            val updated = pin.transition(inside, System.currentTimeMillis())
-            if (updated == pin) continue
-            updated.save(context)
-            recordTransition(context,updated,inside)
+        for (pin in areaChanges(active, ids, inside, System.currentTimeMillis())) {
+            pin.save(context)
+            recordTransition(context,pin)
             if (Build.VERSION.SDK_INT >= 33 && !context.granted(POST_NOTIFICATIONS)) continue
             val open = PendingIntent.getActivity(context, 1,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = androidx.core.app.NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_findnext).setContentTitle("NearTrack")
-                .setContentText(if (inside) "Arrived at ${pin.name}" else "Left ${pin.name}")
+                .setContentText(pin.alertText())
                 .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentIntent(open).setAutoCancel(true).build()
             try {

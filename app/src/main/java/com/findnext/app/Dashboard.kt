@@ -33,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 
-internal enum class Panel { HOME, VIEW, SETTINGS, PRIVACY, LOCAL, ACCOUNT, SHARE, PICK, RESULT }
+internal enum class Panel { HOME, SAVED, VIEW, SETTINGS, PRIVACY, LOCAL, ACCOUNT, SHARE, PICK, RESULT }
 internal enum class FamilyPage { Family, Circle }
 
 @Composable internal fun Dashboard(tab: Tab, profile: Profile, choose: (Tab) -> Unit,
@@ -58,7 +58,7 @@ internal enum class FamilyPage { Family, Circle }
     fun requestFamily(){
         if(auth!=null && user==null) scope.launch {
             try { auth.signInAnonymously().await(); error=null }
-            catch(e:Exception){error="Sign in under Explore > Settings > Help & Support > Family account."}
+            catch(e:Exception){error="Sign in under Map > Settings > Help & Support > Family account."}
         }
     }
     var panel by remember { mutableStateOf(Panel.HOME) }
@@ -108,12 +108,12 @@ internal enum class FamilyPage { Family, Circle }
                     TextButton({ home() }) { Text("Back") }
                     Title("Location")
                 }
-                Box(Modifier.weight(1f)) { if (token == null) StreetMap(spot) else MapboxReport(token, com.mapbox.geojson.Point.fromLngLat(spot.lon, spot.lat), spot.title) }
+                Box(Modifier.weight(1f)) { MapboxReport(token, com.mapbox.geojson.Point.fromLngLat(spot.lon, spot.lat), spot.title) }
                 CardBox(Modifier.fillMaxWidth()) {
                     Text(spot.title, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
                     Caption("${spot.lat}, ${spot.lon}")
                     Row {
-                        OpenMap("Open maps", "geo:${spot.lat},${spot.lon}?q=${spot.lat},${spot.lon}")
+                        TextButton({ shareText("${spot.lat}, ${spot.lon}") }) { Text("Share coordinates") }
                         if (spot == saved) TextButton({
                             saved = null
                             prefs.edit().remove("pin").apply()
@@ -151,7 +151,7 @@ internal enum class FamilyPage { Family, Circle }
                 { panel = Panel.PRIVACY }, ::shareText)
             return
         }
-        Panel.LOCAL, Panel.VIEW, Panel.PRIVACY -> {
+        Panel.SAVED, Panel.LOCAL, Panel.VIEW, Panel.PRIVACY -> {
             fun back(){
                 when {
                     panel==Panel.PRIVACY -> panel=Panel.SETTINGS
@@ -162,11 +162,15 @@ internal enum class FamilyPage { Family, Circle }
             BackHandler { back() }
             AppWindow(Tab.Explore,{ home();choose(it) }){
                 when(panel){
+                    Panel.SAVED -> PageFrame("Saved Places", back = ::back) {
+                        saved?.let { spot -> Tile(spot.title, "Saved pin") { show(spot) } }
+                        SavedPlaces(::show)
+                    }
                     Panel.LOCAL -> PageFrame("My Location",back=::back){
                         UserLocationMap(token,Modifier.fillMaxWidth().height(320.dp)){here=it}
                         here?.let{
                             Note("${it.lat}, ${it.lon}")
-                            Action("Share location"){shareText("https://maps.google.com/?q=${it.lat},${it.lon}")}
+                            Action("Share location"){shareText("${it.lat}, ${it.lon}")}
                         }
                     }
                     Panel.VIEW -> PageFrame("Family View",back=::back){
@@ -206,8 +210,8 @@ internal enum class FamilyPage { Family, Circle }
                         Heading("Profile and account")
                         Note("Your profile and language are saved on this device. Firebase identifies your account. When you join or create a family, its members can see your name and role.")
                         Heading("Location and maps")
-                        Note("Location permission lets you see your position. Sharing a map link sends coordinates to the people you choose. Live sharing sends your position, phone model and optional self-reported number to your circle. Reports expire within two minutes of the last update.")
-                        Note("Mapbox provides map tiles and telemetry controls in its attribution menu. OpenStreetMap provides fallback tiles and the pin picker. Tile requests reveal the viewed area to the provider.")
+                        Note("Location permission lets you see your position. Sharing a location sends coordinates to the people you choose. Live sharing sends your position, phone model and optional self-reported number to your circle. Reports expire within two minutes of the last update.")
+                        Note("Mapbox provides map tiles and telemetry controls in its attribution menu. Map requests reveal the viewed area to Mapbox.")
                         Heading("Your choices")
                         Note("Place alerts use background location with permission. Places and alert history are saved locally. You can change permission in Android settings. Clearing storage can remove access to your family account.")
                     }
@@ -224,14 +228,11 @@ internal enum class FamilyPage { Family, Circle }
         return
     }
     AppWindow(if(tab==Tab.Places) Tab.Explore else tab,choose){
-        if(tab==Tab.Places) PageFrame("Places & Alerts",back={choose(Tab.Explore)}) {
-            PlaceAlerts(::show)
-            SavedPlaces(::show)
-
+        if (tab == Tab.Places) Box(Modifier.weight(1f)) {
+            PlaceAlerts(token, ::show) { choose(Tab.Explore) }
         } else Box(Modifier.weight(1f)) {
-            ExploreScreen(saved, ::show, { panel = Panel.VIEW }, { panel = Panel.LOCAL },
-                { choose(Tab.Places) }, { panel = Panel.SETTINGS }, ::pick,
-                { panel = Panel.SHARE })
+            ExploreScreen(location = { panel = Panel.LOCAL }, alerts = { choose(Tab.Places) },
+                saved = { panel = Panel.SAVED }, pin = ::pick)
         }
     }
 }
